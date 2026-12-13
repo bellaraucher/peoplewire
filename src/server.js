@@ -152,7 +152,7 @@ const handlers = {
       if (!query) return fail(res, 400, "parameterMissing", "The 'query' parameter is required.");
       const route = await classifyRequest(query);
       if (route.intent === "briefing") {
-        const sheet = await tipSheet(query, { subject: route.subject, hours: route.hours });
+        const sheet = await tipSheet(query, { subject: route.subject, hours: route.hours, context: route.context });
         return res.json({ status: "ok", mode: "tipsheet", interpretation: route.interpretation, tipsheet: sheet });
       }
       const r = await webDiscover(query, { limit: req.body?.limit ?? req.query.limit });
@@ -169,7 +169,7 @@ const handlers = {
   savePublic(req, res) {
     const profile = req.body?.profile;
     if (!profile?.name) return fail(res, 400, "parameterMissing", "Send the 'profile' object returned by /v1/public/lookup.");
-    if (profile.isPublicFigure === false) return fail(res, 422, "notPublicFigure", "Only public professional profiles can be saved.");
+    if (profile.found === false) return fail(res, 422, "notFound", "This lookup found no one to save.");
     const person = savePublicPerson({ ...profileToPerson(profile), savedBy: req.user?.email });
     res.status(201).json({ status: "ok", person });
   },

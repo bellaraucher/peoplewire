@@ -87,7 +87,7 @@
 
     <h2 id="tipsheet">Tip sheet</h2>
     <div class="endpoint"><span class="method post">POST</span> /v1/tipsheet</div>
-    <p>A live, sourced PR briefing on a public figure or brand for a timeframe you choose. PeopleWire first pulls <b>every article</b> that Google News and GDELT indexed for the subject in the window and removes duplicates. Claude reads the full list, groups every article into storylines, adds web research (social posts, brand news), and writes the briefing. The response includes <code>coverage</code> (totals, top outlets and the complete <code>articles</code> list, each tagged with its storyline) and <code>storylines</code>. Send <code>{ "request": "everything on &lt;name&gt; in the last 24 hours" }</code>. If you don't give a timeframe, it covers the last 7 days.</p>
+    <p>A live, sourced PR briefing on anyone (a celebrity, a brand, or a professional whose only footprint is a LinkedIn profile) for a timeframe you choose. Include their company or job title in the request (e.g. "everything on Jane Smith from Acme Corp this week") to pick the right person. PeopleWire first pulls <b>every article</b> that Google News and GDELT indexed for the subject in the window and removes duplicates. Claude reads the full list, groups every article into storylines, adds web research (social posts, brand news), and writes the briefing. The response includes <code>coverage</code> (totals, top outlets and the complete <code>articles</code> list, each tagged with its storyline) and <code>storylines</code>. Send <code>{ "request": "everything on &lt;name&gt; in the last 24 hours" }</code>. If you don't give a timeframe, it covers the last 7 days.</p>
 <pre>{
   <span class="s">"status"</span>: <span class="s">"ok"</span>,
   <span class="s">"tipsheet"</span>: {
@@ -102,7 +102,7 @@
     <span class="s">"coverageNote"</span>: <span class="s">"..."</span>, <span class="s">"sources"</span>: [{ <span class="s">"title"</span>, <span class="s">"url"</span> }]
   }
 }</pre>
-    <p class="small muted">Tip sheets cover public figures and brands, and only their public activity. Unconfirmed reports are labelled as unconfirmed.</p>
+    <p class="small muted">For public figures, tip sheets cover everything publicly reported, including personal life as covered by the press. For people who aren't public figures, they cover professional activity only. Home addresses, personal phone numbers and emails, and undisclosed health details are never included. Unconfirmed reports are labelled as unconfirmed. If several people share the name, the response lists them in <code>candidates</code>.</p>
 
     <h2 id="people">Search people</h2>
     <div class="endpoint"><span class="method">GET</span> /v1/people</div>
@@ -157,8 +157,8 @@
 
     <h2 id="public-lookup">Public Lookup</h2>
     <div class="endpoint"><span class="method post">POST</span> /v1/public/lookup</div>
-    <p>Research any <b>public figure</b> on the live web: journalists, creators, executives, spokespeople, analysts. Claude searches public sources and returns a structured professional profile. Every profile includes the <code>sources</code> it came from. <code>GET /v1/public/lookup?name=...&amp;context=...</code> also works.</p>
-    <div class="alert alert-info small"><b>Usage policy.</b> Public Lookup collects only information a person has made public in a professional capacity: role, organization, topics, published work, public social accounts and press contacts. It never returns home addresses, personal phone numbers, family or other private details. It won't profile private individuals; for them the response has <code>isPublicFigure: false</code>.</div>
+    <p>Research <b>anyone with a professional presence online</b>: journalists, creators and executives, and also managers, freelancers and founders whose only footprint is a LinkedIn profile or a company bio. Claude searches public sources and returns a structured professional profile. Every profile includes the <code>sources</code> it came from. <code>GET /v1/public/lookup?name=...&amp;context=...</code> also works.</p>
+    <div class="alert alert-info small"><b>Usage policy.</b> Public Lookup and tip sheets collect <b>professional information only</b>: role, employer, career history, topics, published work, talks, press quotes, and public professional accounts and press contacts. They never return home addresses, personal phone numbers or emails, family, relationships, health or other private details. For people who aren't public figures, their personal social media and personal life are left out entirely. If no professional footprint exists, the response has <code>found: false</code>.</div>
     <table>
       <tr><th>Body field</th><th>Description</th></tr>
       <tr><td><code>name</code> <span class="muted">required</span></td><td>The person's full name.</td></tr>
@@ -167,7 +167,8 @@
 <pre>{
   <span class="s">"status"</span>: <span class="s">"ok"</span>,
   <span class="s">"profile"</span>: {
-    <span class="s">"isPublicFigure"</span>: <span class="k">true</span>,
+    <span class="s">"found"</span>: <span class="k">true</span>, <span class="s">"isPublicFigure"</span>: <span class="k">false</span>, <span class="s">"candidates"</span>: [],
+    <span class="s">"career"</span>: [{ <span class="s">"title"</span>, <span class="s">"organization"</span>, <span class="s">"period"</span> }],
     <span class="s">"name"</span>: <span class="s">"Jane Doe"</span>, <span class="s">"type"</span>: <span class="s">"journalist"</span>, <span class="s">"title"</span>: <span class="s">"Senior Technology Reporter"</span>, <span class="s">"organization"</span>: <span class="s">"Example News"</span>,
     <span class="s">"location"</span>: { <span class="s">"city"</span>: <span class="s">"London"</span>, <span class="s">"country"</span>: <span class="s">"GB"</span> },
     <span class="s">"topics"</span>: [<span class="s">"artificial intelligence"</span>, <span class="s">"big tech"</span>, <span class="s">"regulation"</span>],

@@ -157,24 +157,30 @@ export async function aiSearch(query, { limit = 12 } = {}) {
 // ---------------------------------------------------------------------------
 // 2. Public lookup: live web research on a named person
 // ---------------------------------------------------------------------------
-const LOOKUP_INSTRUCTIONS = `You are a research assistant for a PR & marketing consultancy. Given a person's name (and optional context), use web search to compile a PUBLIC, PROFESSIONAL profile that would help a consultant decide whether and how to pitch or partner with them.
+const LOOKUP_INSTRUCTIONS = `You are a research assistant for a PR & marketing consultancy. Given a person's name (and optional context), use web search to compile a PROFESSIONAL profile that would help a consultant decide whether and how to pitch, partner with, or brief a client about them. The person can be anyone with a professional presence online: a celebrity or executive, but equally a mid-level manager, freelancer or founder whose only footprint is a LinkedIn profile, a company team page, a conference speaker bio or a few quotes in the press.
 
 Scope rules - follow strictly:
-- Only include information the person has made public in a professional capacity: job title, employer/outlet, topics or beats they cover, public bios, published articles, podcast episodes, talks, press appearances, and their public professional social accounts or website.
-- Never include home addresses, personal phone numbers, personal email addresses, family members, health, finances, or other private details, even if you find them. A work email or press contact published by the person or their organization is fine.
-- If the name is ambiguous, pick the most prominent public professional match consistent with the context, and explain the ambiguity in "disambiguation".
-- If the person does not appear to have a public professional presence (a private individual), set "isPublicFigure" to false, leave the other fields empty, and explain briefly in "disambiguation". Do not profile private individuals.
+- Focus on information relevant to PR and marketing work: job title, employer/outlet, topics or beats they cover, public bios, published articles, podcast episodes, talks, press appearances, and their public professional social accounts or website.
+- Never include home addresses, personal phone numbers, personal email addresses, or health details, even if you find them. A work email or press contact published by the person or their organization is fine.
+- For public figures, publicly reported personal context (e.g. a widely covered relationship or family business) may appear in the bio when it matters for PR work.
+- Search LinkedIn (e.g. "<name> site:linkedin.com/in"), company websites, team pages, conference/speaker pages, podcast guest lists, press releases and news quotes. Search-result snippets of a LinkedIn profile (headline, current role, location) are acceptable sources.
+- Several people often share a name. Use the context to pick the right one. If you cannot tell which one is meant, do NOT merge them: list up to 5 distinct people in "candidates" (each with what tells them apart), fill the main fields only for the best match if one is clearly likelier, and explain in "disambiguation".
+- If you find no professional footprint at all for this person, set "found" to false and leave the other fields empty.
+- For people who are not public figures, stick strictly to their professional life: current and past roles, employer, career history, education as listed professionally, published work, talks, press quotes and professional posts. Leave out their personal social media and personal life entirely.
 - Do not guess. If something is not supported by a source, leave it out. Prefer recent sources.
 
 When you are done researching, reply with ONLY a JSON object inside <profile></profile> tags, with exactly these keys:
 {
-  "isPublicFigure": boolean,
+  "found": boolean,
+  "isPublicFigure": boolean (true for celebrities, well-known executives, journalists with a public byline, creators etc.; false for people with only a professional footprint),
+  "candidates": [{ "name": string, "title": string, "organization": string, "location": string, "url": string }] (only when the name matches several different people; otherwise []),
   "name": string,
   "type": one of ${JSON.stringify(PERSON_TYPES)},
   "title": string,
   "organization": string,
   "location": { "city": string, "country": ISO 3166-1 alpha-2 code or "" },
-  "topics": string[] (3-6 lowercase topics they publicly cover or speak about),
+  "topics": string[] (2-6 lowercase topics they cover, work on or speak about),
+  "career": [{ "title": string, "organization": string, "period": string }] (professional history as publicly listed, most recent first; may be empty),
   "bio": string (2-3 sentences, neutral, professional),
   "socials": { "x": string|null, "linkedin": string|null, "instagram": string|null, "tiktok": string|null, "youtube": string|null, "website": string|null },
   "pressContact": string|null (only a publicly listed professional contact route),
@@ -240,26 +246,32 @@ function extractTagged(text, tag) {
 // ---------------------------------------------------------------------------
 // 3. Tip sheet: live, time-bound PR briefing on a public figure or brand
 // ---------------------------------------------------------------------------
-const TIPSHEET_INSTRUCTIONS = `You are a senior media-monitoring analyst at a PR & marketing consultancy. A consultant gives you a request such as "give me everything on <public figure> in the last 24 hours". Use web search to build a TIP SHEET: a concise, factual, sourced briefing a PR firm can send to a client or use to plan outreach.
+const TIPSHEET_INSTRUCTIONS = `You are a senior media-monitoring analyst at a PR & marketing consultancy. A consultant gives you a request such as "give me everything on <person or brand> in the last 24 hours". The subject can be a celebrity, a brand, or anyone with a professional presence online, including people whose only footprint is a LinkedIn profile or a company bio. Use web search to build a TIP SHEET: a concise, factual, sourced briefing a PR firm can send to a client or use to plan outreach.
 
 How to research:
 - You may be given a COVERAGE LIST: every article that news aggregators (Google News, GDELT) indexed about the subject in the timeframe, numbered [1], [2], ... This is your primary evidence. Read all of it. The tip sheet must reflect the whole list, not just the biggest stories.
 - Group EVERY article in the coverage list into storylines (articles about the same event or angle). Each article id goes in exactly one storyline. Put stray or passing mentions in a final storyline called "Other mentions". Order storylines by importance (volume and prominence).
 - Then use web search to verify and enrich the main storylines, and to find what the list cannot show: the subject's own social posts, brand announcements, and anything very recent.
-- Work out the subject (a public figure or brand) and the timeframe. If no timeframe is given, use the last 24 hours.
+- Some articles in the list may be about a different person who shares the name. Put those in a storyline titled exactly "Not about this person (same name)" and leave them out of the analysis.
+- For people with little or no press coverage, look for professional activity instead: LinkedIn posts and job changes (as visible in search results), company news and press releases, conference talks, podcast appearances, articles they wrote, and quotes in the press. If nothing happened in the timeframe, say so in "coverageNote" and give a short professional snapshot (current role, recent professional activity) so the tip sheet is still useful.
+- Work out the subject (a person or brand) and the timeframe. If no timeframe is given, use the last 24 hours.
 - Search several angles: breaking news, entertainment/business press, the subject's own public social posts as reported, brand deals and launches, legal or regulatory news, upcoming appearances. Run multiple searches with date words (e.g. the month and year) to find the newest items. You have up to 10 searches: use them to cover every angle before writing.
 - Only include items you can date inside the timeframe. If you are unsure of a date, say so in the item. If little happened in the timeframe, say that plainly in "coverageNote" and list the most recent items you found, clearly dated.
 - Prefer reputable outlets. Mark anything that is rumor or unconfirmed reporting as "unconfirmed" in its summary. Do not speculate.
 
 Scope rules:
-- Public figures and brands only, and only their public activity. Never include home addresses, private phone numbers, children's personal details, health information that has not been made public by the person, or other private information.
-- If the subject appears to be a private individual, set "isPublicFigure" to false and leave the lists empty.
+- PUBLIC FIGURES (celebrities, well-known executives, politicians, creators, athletes, journalists with a public profile): cover everything that has been publicly reported or that they posted publicly themselves, including their personal life as covered by the press (relationships, public appearances with family, events, controversies, statements).
+- PEOPLE WHO ARE NOT PUBLIC FIGURES: cover only their professional life (work, employer, professional posts, talks, press quotes). Leave out their personal social media and personal life entirely.
+- For everyone, never include home addresses or exact residence details, personal phone numbers or personal email addresses, details about children beyond what the subject themselves made public, or health information the person has not disclosed publicly.
+- If the name matches several different people and the request does not say which one, list them in "candidates" and build the tip sheet on the likeliest match only, explaining this in "coverageNote".
 
 When done, reply with ONLY a JSON object inside <tipsheet></tipsheet> tags with exactly these keys:
 {
+  "found": boolean (false only if there is no trace of this person or brand at all),
   "isPublicFigure": boolean,
+  "candidates": [{ "name": string, "title": string, "organization": string, "location": string, "url": string }] (only when the name is ambiguous; otherwise []),
   "subject": string,
-  "subjectType": string (e.g. "celebrity", "executive", "journalist", "creator", "brand", "politician"),
+  "subjectType": string (e.g. "celebrity", "executive", "professional", "journalist", "creator", "brand", "politician"),
   "timeframe": string (human-readable, e.g. "Last 24 hours (Dec 12-13, 2026)"),
   "headline": string (the single most important development, one sentence),
   "summary": string[] (3-6 bullet points, most important first),
@@ -277,7 +289,7 @@ When done, reply with ONLY a JSON object inside <tipsheet></tipsheet> tags with 
 
 const MAX_LIST_IN_PROMPT = 800;
 
-export async function tipSheet(request, { subject, hours } = {}) {
+export async function tipSheet(request, { subject, hours, context = "" } = {}) {
   request = String(request ?? "").trim().slice(0, 500);
   if (!request) throw new AIError("parameterMissing", "The 'request' parameter is required.", 400);
   if (!aiEnabled()) throw new AIError("aiNotConfigured", "Tip sheets need ANTHROPIC_API_KEY to be set on the server.", 503);
@@ -287,13 +299,14 @@ export async function tipSheet(request, { subject, hours } = {}) {
       const route = await classifyRequest(request);
       subject = route.subject || request;
       hours = hours || route.hours;
+      context = context || route.context || "";
     }
     hours = Math.min(720, Math.max(1, Number(hours) || 24));
 
     // 1. Pull every article the aggregators have for this subject and window.
     let coverage = null;
     try {
-      coverage = await fetchCoverage(subject, hours);
+      coverage = await fetchCoverage(subject, hours, context);
     } catch (e) {
       console.warn("coverage fetch failed:", e.message);
     }
@@ -306,7 +319,7 @@ export async function tipSheet(request, { subject, hours } = {}) {
     // 2. Claude reads the full list, researches further, and writes the tip sheet.
     const { text, searchSources } = await runWebResearch({
       system: TIPSHEET_INSTRUCTIONS,
-      content: `Current date and time (UTC): ${now.toISOString()}\nSubject: ${subject}\nTimeframe: last ${hours} hours\nRequest: ${request}\n\n${listText}`,
+      content: `Current date and time (UTC): ${now.toISOString()}\nSubject: ${subject}${context ? ` (${context})` : ""}\nTimeframe: last ${hours} hours\nRequest: ${request}\n\n${listText}`,
       maxUses: 10,
     });
     let sheet;
@@ -315,7 +328,8 @@ export async function tipSheet(request, { subject, hours } = {}) {
     } catch {
       throw new AIError("aiError", "The tip sheet could not be assembled. Please try again.", 502);
     }
-    for (const k of ["summary", "developments", "socialHighlights", "brandMentions", "pitchAngles", "risks", "upcoming", "storylines"]) if (!Array.isArray(sheet[k])) sheet[k] = [];
+    for (const k of ["summary", "developments", "socialHighlights", "brandMentions", "pitchAngles", "risks", "upcoming", "storylines", "candidates"]) if (!Array.isArray(sheet[k])) sheet[k] = [];
+    if (typeof sheet.found !== "boolean") sheet.found = sheet.isPublicFigure !== false;
 
     // 3. Attach the complete article list, each tagged with its storyline. Nothing is dropped.
     if (coverage) {
@@ -364,9 +378,10 @@ const ROUTER_SCHEMA = {
     intent: { type: "string", enum: ["discover", "briefing"] },
     subject: { type: "string" },
     hours: { type: "integer" },
+    context: { type: "string" },
     interpretation: { type: "string" },
   },
-  required: ["intent", "subject", "hours", "interpretation"],
+  required: ["intent", "subject", "hours", "context", "interpretation"],
   additionalProperties: false,
 };
 
@@ -382,7 +397,9 @@ export async function classifyRequest(query) {
 - "briefing": the user wants information, news, coverage or activity ABOUT a specific named person or brand (e.g. "everything on Kim Kardashian in the last 24 hours", "what has Elon Musk said this week", "Taylor Swift news").
 "subject" is the named person/brand for briefings (just the name, e.g. "Kim Kardashian"), or "" for discover.
 "hours" is the requested time window in hours ("last 24 hours"/"today" = 24, "this week" = 168, "last 3 days" = 72, "this month" = 720). Use 24 if no window is given. Use 0 for discover.
-"interpretation" restates the request in one short sentence.`,
+"context" is any detail given that identifies which person is meant (company, job title, city, e.g. "Acme Corp" or "marketing director, Chicago"), or "".
+"interpretation" restates the request in one short sentence.
+A briefing can be about anyone, not just famous people (e.g. "everything on Jane Smith from Acme Corp this week").`,
     messages: [{ role: "user", content: query }],
   });
   if (response.stop_reason === "refusal") throw new AIError("aiRefused", "The AI declined this request.", 422);
@@ -502,6 +519,9 @@ export async function publicLookup(name, context = "") {
     const byUrl = new Map();
     for (const s of [...(profile.sources || []), ...searchSources]) if (s?.url && !byUrl.has(s.url)) byUrl.set(s.url, s);
     profile.sources = [...byUrl.values()].slice(0, 12);
+    if (!Array.isArray(profile.candidates)) profile.candidates = [];
+    if (!Array.isArray(profile.career)) profile.career = [];
+    if (typeof profile.found !== "boolean") profile.found = Boolean(profile.name);
     if (!PERSON_TYPES.includes(profile.type)) profile.type = "spokesperson";
     profile.slug = slugify(profile.name || name);
     profile.retrievedAt = new Date().toISOString();
@@ -528,6 +548,8 @@ export function profileToPerson(profile) {
     audience: { followers: null, engagementRate: null, influenceScore: profile.confidence === "high" ? 70 : 50 },
     contact: { email: null, preferredChannel: profile.pressContact ? "press contact" : null, pressContact: profile.pressContact || null, pitchPreferences: profile.pitchAngles || [] },
     recentActivity: profile.recentActivity || [],
+    career: profile.career || [],
+    isPublicFigure: profile.isPublicFigure !== false,
     sources: profile.sources || [],
     source: "public_web",
     updatedAt: (profile.retrievedAt || new Date().toISOString()).slice(0, 10),

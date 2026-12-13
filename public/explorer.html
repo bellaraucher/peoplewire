@@ -38,7 +38,7 @@
     <div>
       <form class="searchbar" id="search-form">
         <input id="q" autocomplete="off" />
-        <input id="ctx" class="hidden" autocomplete="off" placeholder="Context (optional): e.g. CMO at Acme, BBC tech reporter" />
+        <input id="ctx" class="hidden" autocomplete="off" placeholder="Context (recommended): company or job title, e.g. Acme Corp, marketing director" />
         <button class="btn btn-primary" type="submit" id="go">Search</button>
       </form>
       <div class="scope" id="scope">Search in:
@@ -62,9 +62,9 @@
   const HELP = {
     ai: "Ask for anything in plain English. Describe the people you need (\"fashion editors in Paris\") and Claude finds real people on the live web, or ask about someone (\"everything on Kim Kardashian in the last 24 hours\") to get a PR tip sheet. Everyone found is saved to your database.",
     filter: "Keyword search with structured filters. Leave the search box empty to browse.",
-    public: "Research any public figure on the live web. You get their professional profile with sources, and can save it to your database. Only public, professional information is collected.",
+    public: "Research anyone with a professional presence online, from celebrities to people who only have a LinkedIn. Add their company or job title in Context to pick the right person. You get a sourced profile you can save. Public figures include everything publicly reported; for everyone else, only professional information is collected.",
   };
-  const PLACEHOLDER = { ai: "e.g. Everything on Kim Kardashian in the last 24 hours, or: beauty creators in LA", filter: "Keyword, e.g. fintech, Toronto, Brightline News", public: "Full name, e.g. Jane Doe" };
+  const PLACEHOLDER = { ai: "e.g. Everything on Kim Kardashian in the last 24 hours, or: beauty creators in LA", filter: "Keyword, e.g. fintech, Toronto, Brightline News", public: "Full name, e.g. Jane Smith" };
 
   $("who").innerHTML = PW.getAccount()
     ? `Signed in as <b>${PW.esc(PW.getAccount().email)}</b>. Requests use your API key.`
@@ -111,8 +111,8 @@
 
   function renderTipSheet(t) {
     lastSheet = t;
-    if (t.isPublicFigure === false) {
-      $("results").innerHTML = `<div class="empty">This looks like a private individual, so no tip sheet was created. Tip sheets cover public figures and brands only.</div>`;
+    if (t.found === false) {
+      $("results").innerHTML = `<div class="empty">We couldn't find any trace of this person online.<br><span class="small">Try adding where they work or their job title, e.g. "everything on Jane Smith from Acme Corp this week".</span></div>`;
       return;
     }
     $("results").innerHTML = `<div class="toolbar">
@@ -190,8 +190,12 @@
     try {
       const { profile } = await PW.api.lookup(name, $("ctx").value.trim());
       $("summary").textContent = `Public web profile · ${profile.sources?.length || 0} sources`;
-      if (profile.isPublicFigure === false) {
-        $("results").innerHTML = `<div class="empty">No public professional profile found for <b>${PW.esc(name)}</b>.<br><span class="small">${PW.esc(profile.disambiguation || "")}</span></div>`;
+      if (profile.found === false) {
+        $("results").innerHTML = `<div class="empty">No professional profile found for <b>${PW.esc(name)}</b>.<br><span class="small">${PW.esc(profile.disambiguation || "Try adding their company or job title in the Context box.")}</span></div>`;
+        return;
+      }
+      if (!profile.name && profile.candidates?.length) {
+        $("results").innerHTML = `<div style="padding:18px">${PW.candidatesHtml(profile.candidates)}</div>`;
         return;
       }
       $("results").innerHTML = `<div style="padding:18px">${PW.profileHtml(profile, { publicProfile: true })}
@@ -206,6 +210,18 @@
     } catch (err) { showError(err); }
     finally { $("go").disabled = false; }
   }
+
+  // "Research this one" / "Use this person" buttons on name matches
+  $("results").addEventListener("click", (e) => {
+    const b = e.target.closest(".pick-candidate");
+    if (!b) return;
+    if (state.mode === "public") {
+      $("q").value = b.dataset.name; $("ctx").value = b.dataset.context; runPublic();
+    } else {
+      const q = $("q").value;
+      $("q").value = `${q} (${b.dataset.name}, ${b.dataset.context})`; runAI();
+    }
+  });
 
   $("search-form").addEventListener("submit", (e) => {
     e.preventDefault();

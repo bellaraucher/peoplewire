@@ -71,9 +71,9 @@ async function getText(url) {
   return res.text();
 }
 
-async function fromGoogleNews(subject, hours) {
+async function fromGoogleNews(subject, hours, context = "") {
   const when = hours <= 24 ? "1d" : `${Math.min(30, Math.ceil(hours / 24))}d`;
-  const q = encodeURIComponent(`"${subject}" when:${when}`);
+  const q = encodeURIComponent(`"${subject}"${context ? ` ${context}` : ""} when:${when}`);
   const results = await Promise.allSettled(
     GOOGLE_EDITIONS.map(([hl, gl, ceid]) => getText(`https://news.google.com/rss/search?q=${q}&hl=${hl}&gl=${gl}&ceid=${ceid}`).then(parseGoogleNewsRss)),
   );
@@ -83,8 +83,8 @@ async function fromGoogleNews(subject, hours) {
   };
 }
 
-async function fromGdelt(subject, hours) {
-  const q = encodeURIComponent(`"${subject}"`);
+async function fromGdelt(subject, hours, context = "") {
+  const q = encodeURIComponent(`"${subject}"${context ? ` ${context.replace(/[^\p{L}\p{N} ]+/gu, " ").trim()}` : ""}`);
   const url = `https://api.gdeltproject.org/api/v2/doc/doc?query=${q}&mode=artlist&maxrecords=250&timespan=${Math.max(1, Math.round(hours))}h&format=json&sort=datedesc`;
   try {
     const text = await getText(url);
@@ -122,10 +122,16 @@ export function dedupeAndFilter(items, { hours, now = new Date() }) {
 }
 
 /** Every article the aggregators know about for `subject` in the last `hours` hours. */
-export async function fetchCoverage(subject, hours = 24) {
+export async function fetchCoverage(subject, hours = 24, context = "") {
   hours = Math.min(24 * 30, Math.max(1, Number(hours) || 24));
-  const [g, d] = await Promise.all([fromGoogleNews(subject, hours), fromGdelt(subject, hours)]);
-  const articles = dedupeAndFilter([...g.items, ...d.items], { hours });
+  // With context (e.g. a company), search "name + context" first to avoid namesakes;
+  // if that finds nothing, fall back to the name alone and let Claude set aside namesakes.
+  let [g, d] = await Promise.all([fromGoogleNews(subject, hours, context), fromGdelt(subject, hours, context)]);
+  let articles = dedupeAndFilter([...g.items, ...d.items], { hours });
+  if (context && !articles.length) {
+    [g, d] = await Promise.all([fromGoogleNews(subject, hours), fromGdelt(subject, hours)]);
+    articles = dedupeAndFilter([...g.items, ...d.items], { hours });
+  }
   const outlets = new Map();
   for (const a of articles) outlets.set(a.outlet, (outlets.get(a.outlet) || 0) + 1);
   return {

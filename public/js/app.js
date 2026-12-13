@@ -119,6 +119,7 @@ const PW = (() => {
       </div></div>
       ${p.match?.reason ? `<div class="alert alert-info">✦ ${esc(p.match.reason)}</div>` : ""}
       ${p.disambiguation ? `<div class="alert alert-info small">${esc(p.disambiguation)}</div>` : ""}
+      ${candidatesHtml(p.candidates)}
       <p>${esc(p.bio)}</p>
       ${!publicProfile && a.followers != null ? `<div class="kv"><div><b>${fmt(a.followers)}</b><span>Followers</span></div><div><b>${a.engagementRate ?? "—"}%</b><span>Engagement</span></div><div><b>${a.influenceScore ?? "—"}</b><span>Influence score</span></div></div>` : ""}
       ${publicProfile && p.confidence ? `<div class="small muted">Confidence: <b>${esc(p.confidence)}</b></div>` : ""}
@@ -126,10 +127,23 @@ const PW = (() => {
       <div class="profile-section"><h4>Channels</h4>${socialLinks(p.socials) || '<span class="muted small">None listed</span>'}
         ${p.contact?.email ? `<div class="small" style="margin-top:8px">Email: <code>${esc(p.contact.email)}</code> · Prefers: ${esc(p.contact.preferredChannel || "—")}</div>` : ""}
         ${p.pressContact || p.contact?.pressContact ? `<div class="small" style="margin-top:8px">Press contact: ${esc(p.pressContact || p.contact.pressContact)}</div>` : ""}</div>
+      ${(p.career || []).length ? `<div class="profile-section"><h4>Career</h4><ul>${p.career.map((c) => `<li><b>${esc(c.title)}</b>${c.organization ? `, ${esc(c.organization)}` : ""} <span class="muted small">${esc(c.period || "")}</span></li>`).join("")}</ul></div>` : ""}
       ${pitch ? `<div class="profile-section"><h4>${publicProfile || p.source === "public_web" ? "Pitch angles" : "Pitch preferences"}</h4><ul>${pitch}</ul></div>` : ""}
       ${activity ? `<div class="profile-section"><h4>Recent activity</h4><ul>${activity}</ul></div>` : ""}
       ${sources ? `<div class="profile-section"><h4>Sources</h4><ul class="small">${sources}</ul></div>` : ""}
       <div class="small muted" style="margin-top:18px">ID: <code>${esc(p.id || "not saved")}</code>${p.updatedAt ? ` · Updated ${esc(p.updatedAt)}` : ""}</div>`;
+  }
+
+  // People who share a name: each gets a "this one" button (data-name / data-context).
+  function candidatesHtml(list, label = "Research this one") {
+    if (!list?.length) return "";
+    return `<div class="alert alert-info"><b>Several people share this name.</b> Pick the one you mean:
+      <ul style="margin:8px 0 0;padding-left:18px">${list.map((c) => {
+        const ctx = [c.title, c.organization, c.location].filter(Boolean).join(", ");
+        const u = safeUrl(c.url);
+        return `<li style="margin-bottom:6px"><b>${esc(c.name)}</b>: ${esc(ctx)} ${u ? `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer" class="small">source</a>` : ""}
+          <button class="btn btn-ghost btn-sm pick-candidate" data-name="${esc(c.name)}" data-context="${esc([c.title, c.organization].filter(Boolean).join(", "))}">${label}</button></li>`;
+      }).join("")}</ul></div>`;
   }
 
   // ---- Tip sheets ----
@@ -142,6 +156,7 @@ const PW = (() => {
       <div class="small muted">TIP SHEET · ${esc(t.timeframe || "")}</div>
       <h2 style="margin:6px 0 4px">${esc(t.subject)}</h2>
       <div class="small muted">${esc(t.subjectType || "")} · Generated ${esc(new Date(t.generatedAt).toLocaleString())}</div>
+      ${candidatesHtml(t.candidates, "Use this person")}
       ${t.coverage ? `<div class="kv" style="margin-top:14px"><div><b>${t.coverage.total.toLocaleString()}</b><span>Articles in window</span></div><div><b>${t.coverage.outletCount}</b><span>Outlets</span></div><div><b>${t.storylines?.length || 0}</b><span>Storylines</span></div></div>` : ""}
       ${t.headline ? `<div class="alert alert-info" style="margin-top:14px"><b>Top line:</b> ${esc(t.headline)}</div>` : ""}
       ${t.coverageNote ? `<div class="small muted" style="margin-bottom:10px">${esc(t.coverageNote)}</div>` : ""}
@@ -230,5 +245,5 @@ const PW = (() => {
   }
 
   document.addEventListener("DOMContentLoaded", layout);
-  return { coverageCsv, tipSheetHtml, tipSheetText, esc, fmt, flag, api, getAccount, setAccount, apiKey, personRow, profileHtml, modal, bindPersonClicks, BRAND };
+  return { candidatesHtml, coverageCsv, tipSheetHtml, tipSheetText, esc, fmt, flag, api, getAccount, setAccount, apiKey, personRow, profileHtml, modal, bindPersonClicks, BRAND };
 })();
