@@ -118,9 +118,15 @@
     $("results").innerHTML = `<div class="toolbar">
         <button class="btn btn-ghost btn-sm" id="ts-copy">📋 Copy as text</button>
         <button class="btn btn-ghost btn-sm" id="ts-print">🖨 Print / Save as PDF</button>
+        ${t.coverage?.total ? `<button class="btn btn-ghost btn-sm" id="ts-csv">⬇ Download all ${t.coverage.total} articles (Excel/CSV)</button>` : ""}
       </div>${PW.tipSheetHtml(t)}`;
+    $("ts-csv")?.addEventListener("click", () => {
+      const blob = new Blob([PW.coverageCsv(t)], { type: "text/csv;charset=utf-8" });
+      const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(blob), download: `${(t.subject || "coverage").replace(/[^a-z0-9]+/gi, "-")}-${t.coverage.hours}h-coverage.csv` });
+      document.body.appendChild(a); a.click(); a.remove();
+    });
     $("ts-copy").addEventListener("click", async () => { await navigator.clipboard.writeText(PW.tipSheetText(lastSheet)); $("ts-copy").textContent = "✓ Copied"; });
-    $("ts-print").addEventListener("click", () => window.print());
+    $("ts-print").addEventListener("click", () => { document.querySelectorAll("details.story").forEach((d) => (d.open = true)); window.print(); });
   }
 
   async function runAI() {
@@ -131,13 +137,13 @@
         $("results").innerHTML = `<div class="empty">Live web search needs a free account.<br><br><a class="btn btn-primary" href="/register">Get a free key</a> <a class="btn btn-ghost" href="/login">Log in</a></div>`;
         return;
       }
-      loading("Searching the live web… this usually takes 30–90 seconds");
+      loading("Searching the live web and news feeds… this usually takes 1–2 minutes");
       $("go").disabled = true;
       try {
         const r = await PW.api.ask(q, 12);
         $("ai-badge").innerHTML = `<span class="badge b-public">🌐 live web</span>`;
         if (r.mode === "tipsheet") {
-          $("summary").textContent = `Tip sheet · ${r.tipsheet.sources?.length || 0} sources`;
+          $("summary").textContent = r.tipsheet.coverage?.total ? `Tip sheet · ${r.tipsheet.coverage.total} articles from ${r.tipsheet.coverage.outletCount} outlets in the last ${r.tipsheet.coverage.hours} hours` : `Tip sheet · ${r.tipsheet.sources?.length || 0} sources`;
           renderTipSheet(r.tipsheet);
         } else {
           $("summary").textContent = `${r.totalResults} real people found · ${r.interpretation} · saved to your database`;

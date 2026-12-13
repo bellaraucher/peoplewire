@@ -216,3 +216,11 @@ td code { white-space: nowrap; }
   .results { border: 0; }
   a { color: inherit; }
 }
+
+.story { border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; margin-bottom: 8px; }
+.story summary { cursor: pointer; list-style: none; }
+.story summary::-webkit-details-marker { display: none; }
+.story summary::before { content: "▸ "; color: var(--muted); }
+.story[open] summary::before { content: "▾ "; }
+.story ol { margin: 10px 0 4px; }
+@media print { .story ol { display: block; } details.story > *:not(summary) { display: block !important; } }

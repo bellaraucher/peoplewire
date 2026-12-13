@@ -152,7 +152,7 @@ const handlers = {
       if (!query) return fail(res, 400, "parameterMissing", "The 'query' parameter is required.");
       const route = await classifyRequest(query);
       if (route.intent === "briefing") {
-        const sheet = await tipSheet(query);
+        const sheet = await tipSheet(query, { subject: route.subject, hours: route.hours });
         return res.json({ status: "ok", mode: "tipsheet", interpretation: route.interpretation, tipsheet: sheet });
       }
       const r = await webDiscover(query, { limit: req.body?.limit ?? req.query.limit });

@@ -87,7 +87,7 @@
 
     <h2 id="tipsheet">Tip sheet</h2>
     <div class="endpoint"><span class="method post">POST</span> /v1/tipsheet</div>
-    <p>A live, sourced PR briefing on a public figure or brand for a timeframe you choose. Send <code>{ "request": "everything on &lt;name&gt; in the last 24 hours" }</code>. If you don't give a timeframe, it covers the last 7 days.</p>
+    <p>A live, sourced PR briefing on a public figure or brand for a timeframe you choose. PeopleWire first pulls <b>every article</b> that Google News and GDELT indexed for the subject in the window and removes duplicates. Claude reads the full list, groups every article into storylines, adds web research (social posts, brand news), and writes the briefing. The response includes <code>coverage</code> (totals, top outlets and the complete <code>articles</code> list, each tagged with its storyline) and <code>storylines</code>. Send <code>{ "request": "everything on &lt;name&gt; in the last 24 hours" }</code>. If you don't give a timeframe, it covers the last 7 days.</p>
 <pre>{
   <span class="s">"status"</span>: <span class="s">"ok"</span>,
   <span class="s">"tipsheet"</span>: {

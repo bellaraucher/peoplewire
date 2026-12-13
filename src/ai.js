@@ -4,6 +4,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { allPeople, getPerson } from "./store.js";
 import { keywordScore, searchPeople, PERSON_TYPES } from "./search.js";
+import { fetchCoverage } from "./news.js";
 
 const MODEL = process.env.CLAUDE_MODEL || "claude-opus-5-5";
 const BETAS = ["server-side-fallback-2026-07-01"]; // re-route automatically if a request is declined
@@ -242,8 +243,11 @@ function extractTagged(text, tag) {
 const TIPSHEET_INSTRUCTIONS = `You are a senior media-monitoring analyst at a PR & marketing consultancy. A consultant gives you a request such as "give me everything on <public figure> in the last 24 hours". Use web search to build a TIP SHEET: a concise, factual, sourced briefing a PR firm can send to a client or use to plan outreach.
 
 How to research:
-- Work out the subject (a public figure or brand) and the timeframe. If no timeframe is given, use the last 7 days.
-- Search several angles: breaking news, entertainment/business press, the subject's own public social posts as reported, brand deals and launches, legal or regulatory news, upcoming appearances. Run multiple searches with date words (e.g. the month and year) to find the newest items. You have up to 14 searches: use them to cover every angle before writing.
+- You may be given a COVERAGE LIST: every article that news aggregators (Google News, GDELT) indexed about the subject in the timeframe, numbered [1], [2], ... This is your primary evidence. Read all of it. The tip sheet must reflect the whole list, not just the biggest stories.
+- Group EVERY article in the coverage list into storylines (articles about the same event or angle). Each article id goes in exactly one storyline. Put stray or passing mentions in a final storyline called "Other mentions". Order storylines by importance (volume and prominence).
+- Then use web search to verify and enrich the main storylines, and to find what the list cannot show: the subject's own social posts, brand announcements, and anything very recent.
+- Work out the subject (a public figure or brand) and the timeframe. If no timeframe is given, use the last 24 hours.
+- Search several angles: breaking news, entertainment/business press, the subject's own public social posts as reported, brand deals and launches, legal or regulatory news, upcoming appearances. Run multiple searches with date words (e.g. the month and year) to find the newest items. You have up to 10 searches: use them to cover every angle before writing.
 - Only include items you can date inside the timeframe. If you are unsure of a date, say so in the item. If little happened in the timeframe, say that plainly in "coverageNote" and list the most recent items you found, clearly dated.
 - Prefer reputable outlets. Mark anything that is rumor or unconfirmed reporting as "unconfirmed" in its summary. Do not speculate.
 
@@ -266,20 +270,44 @@ When done, reply with ONLY a JSON object inside <tipsheet></tipsheet> tags with 
   "pitchAngles": string[] (3-5 concrete, timely angles or opportunities for PR/marketing teams),
   "risks": string[] (reputational watch-outs or sensitivities to be aware of; may be empty),
   "upcoming": [{ "date": string, "event": string }],
+  "storylines": [{ "title": string, "summary": string (1-2 sentences), "articleIds": number[] (ids from the coverage list) }] (empty if no coverage list was given),
   "coverageNote": string,
   "sources": [{ "title": string, "url": string }] (only sources you actually relied on for facts in this tip sheet, with outlet and date in the title where known; exclude shop pages, product listings and pages you skimmed but did not use)
 }`;
 
-export async function tipSheet(request) {
+const MAX_LIST_IN_PROMPT = 800;
+
+export async function tipSheet(request, { subject, hours } = {}) {
   request = String(request ?? "").trim().slice(0, 500);
   if (!request) throw new AIError("parameterMissing", "The 'request' parameter is required.", 400);
   if (!aiEnabled()) throw new AIError("aiNotConfigured", "Tip sheets need ANTHROPIC_API_KEY to be set on the server.", 503);
   const now = new Date();
   try {
+    if (!subject) {
+      const route = await classifyRequest(request);
+      subject = route.subject || request;
+      hours = hours || route.hours;
+    }
+    hours = Math.min(720, Math.max(1, Number(hours) || 24));
+
+    // 1. Pull every article the aggregators have for this subject and window.
+    let coverage = null;
+    try {
+      coverage = await fetchCoverage(subject, hours);
+    } catch (e) {
+      console.warn("coverage fetch failed:", e.message);
+    }
+    const listed = coverage?.articles.slice(0, MAX_LIST_IN_PROMPT) || [];
+    const listText = listed.length
+      ? `COVERAGE LIST: ${coverage.total} articles from ${coverage.outletCount} outlets in the last ${hours} hours${coverage.total > listed.length ? ` (newest ${listed.length} shown)` : ""}:\n` +
+        listed.map((a) => `[${a.id}] ${a.publishedAt ? a.publishedAt.slice(0, 16).replace("T", " ") : "date?"} | ${a.outlet} | ${a.title}`).join("\n")
+      : "COVERAGE LIST: unavailable (the news aggregators returned nothing). Rely on web search, and say so in coverageNote.";
+
+    // 2. Claude reads the full list, researches further, and writes the tip sheet.
     const { text, searchSources } = await runWebResearch({
       system: TIPSHEET_INSTRUCTIONS,
-      content: `Current date and time (UTC): ${now.toISOString()}\nRequest: ${request}`,
-      maxUses: 14,
+      content: `Current date and time (UTC): ${now.toISOString()}\nSubject: ${subject}\nTimeframe: last ${hours} hours\nRequest: ${request}\n\n${listText}`,
+      maxUses: 10,
     });
     let sheet;
     try {
@@ -287,16 +315,39 @@ export async function tipSheet(request) {
     } catch {
       throw new AIError("aiError", "The tip sheet could not be assembled. Please try again.", 502);
     }
-    for (const k of ["summary", "developments", "socialHighlights", "brandMentions", "pitchAngles", "risks", "upcoming"]) if (!Array.isArray(sheet[k])) sheet[k] = [];
+    for (const k of ["summary", "developments", "socialHighlights", "brandMentions", "pitchAngles", "risks", "upcoming", "storylines"]) if (!Array.isArray(sheet[k])) sheet[k] = [];
+
+    // 3. Attach the complete article list, each tagged with its storyline. Nothing is dropped.
+    if (coverage) {
+      const byId = new Map(coverage.articles.map((a) => [a.id, { ...a, storyline: null }]));
+      const storylines = [];
+      for (const st of sheet.storylines) {
+        const ids = (st.articleIds || []).filter((id) => byId.has(id) && !byId.get(id).storyline);
+        if (!ids.length) continue;
+        ids.forEach((id) => (byId.get(id).storyline = st.title));
+        storylines.push({ title: st.title, summary: st.summary || "", articleIds: ids });
+      }
+      const leftover = [...byId.values()].filter((a) => !a.storyline).map((a) => a.id);
+      if (leftover.length) {
+        const other = storylines.find((x) => /^other/i.test(x.title));
+        leftover.forEach((id) => (byId.get(id).storyline = other ? other.title : "Other coverage"));
+        if (other) other.articleIds.push(...leftover);
+        else storylines.push({ title: "Other coverage", summary: "Articles not grouped into a storyline above.", articleIds: leftover });
+      }
+      sheet.storylines = storylines;
+      sheet.coverage = { ...coverage, articles: [...byId.values()] };
+    }
+
     // Only list sources the tip sheet actually relies on: the ones Claude cited plus any linked items.
-    // Pages it merely skimmed while searching are left out (used only if nothing was cited).
     const cited = mergeSources(
       sheet.sources || [],
       sheet.developments.map((d) => ({ title: [d.outlet, d.headline].filter(Boolean).join(": "), url: d.url })),
       sheet.socialHighlights.map((x) => ({ title: `${x.platform}: ${x.summary}`, url: x.url })),
     );
     sheet.sources = (cited.length ? cited : mergeSources(searchSources)).slice(0, 25);
+    sheet.subject = sheet.subject || subject;
     sheet.request = request;
+    sheet.hours = hours;
     sheet.generatedAt = now.toISOString();
     return sheet;
   } catch (err) {
@@ -312,9 +363,10 @@ const ROUTER_SCHEMA = {
   properties: {
     intent: { type: "string", enum: ["discover", "briefing"] },
     subject: { type: "string" },
+    hours: { type: "integer" },
     interpretation: { type: "string" },
   },
-  required: ["intent", "subject", "interpretation"],
+  required: ["intent", "subject", "hours", "interpretation"],
   additionalProperties: false,
 };
 
@@ -328,7 +380,9 @@ export async function classifyRequest(query) {
     system: `You route requests for a PR & marketing people-intelligence tool.
 - "discover": the user wants a LIST of people matching a description (e.g. "fintech reporters in New York", "beauty creators with 1M+ followers", "podcasters who interview founders").
 - "briefing": the user wants information, news, coverage or activity ABOUT a specific named person or brand (e.g. "everything on Kim Kardashian in the last 24 hours", "what has Elon Musk said this week", "Taylor Swift news").
-"subject" is the named person/brand for briefings, or "" for discover. "interpretation" restates the request in one short sentence.`,
+"subject" is the named person/brand for briefings (just the name, e.g. "Kim Kardashian"), or "" for discover.
+"hours" is the requested time window in hours ("last 24 hours"/"today" = 24, "this week" = 168, "last 3 days" = 72, "this month" = 720). Use 24 if no window is given. Use 0 for discover.
+"interpretation" restates the request in one short sentence.`,
     messages: [{ role: "user", content: query }],
   });
   if (response.stop_reason === "refusal") throw new AIError("aiRefused", "The AI declined this request.", 422);

@@ -142,6 +142,7 @@ const PW = (() => {
       <div class="small muted">TIP SHEET · ${esc(t.timeframe || "")}</div>
       <h2 style="margin:6px 0 4px">${esc(t.subject)}</h2>
       <div class="small muted">${esc(t.subjectType || "")} · Generated ${esc(new Date(t.generatedAt).toLocaleString())}</div>
+      ${t.coverage ? `<div class="kv" style="margin-top:14px"><div><b>${t.coverage.total.toLocaleString()}</b><span>Articles in window</span></div><div><b>${t.coverage.outletCount}</b><span>Outlets</span></div><div><b>${t.storylines?.length || 0}</b><span>Storylines</span></div></div>` : ""}
       ${t.headline ? `<div class="alert alert-info" style="margin-top:14px"><b>Top line:</b> ${esc(t.headline)}</div>` : ""}
       ${t.coverageNote ? `<div class="small muted" style="margin-bottom:10px">${esc(t.coverageNote)}</div>` : ""}
       ${t.summary.length ? `<div class="profile-section"><h4>Summary</h4><ul>${list(t.summary)}</ul></div>` : ""}
@@ -152,9 +153,33 @@ const PW = (() => {
       ${t.pitchAngles.length ? `<div class="profile-section"><h4>PR angles & opportunities</h4><ul>${list(t.pitchAngles)}</ul></div>` : ""}
       ${t.risks.length ? `<div class="profile-section"><h4>Watch-outs</h4><ul>${list(t.risks)}</ul></div>` : ""}
       ${t.upcoming.length ? `<div class="profile-section"><h4>Upcoming</h4><ul>${t.upcoming.map((u) => `<li><b>${esc(u.date)}</b>: ${esc(u.event)}</li>`).join("")}</ul></div>` : ""}
-      ${t.sources?.length ? `<div class="profile-section"><h4>Sources (${t.sources.length})</h4><ol class="small">${t.sources.map((x) => `<li>${link(x.url, x.title || x.url)}</li>`).join("")}</ol></div>` : ""}
+      ${coverageHtml(t, link)}
+      ${t.sources?.length ? `<div class="profile-section"><h4>Key sources (${t.sources.length})</h4><ol class="small">${t.sources.map((x) => `<li>${link(x.url, x.title || x.url)}</li>`).join("")}</ol></div>` : ""}
     </div>`;
   }
+  function coverageHtml(t, link) {
+    if (!t.coverage) return "";
+    if (!t.coverage.total) return `<div class="profile-section"><h4>Full coverage</h4><p class="small muted">The news aggregators returned no articles for this window, so this tip sheet is based on web search only.</p></div>`;
+    const byId = new Map(t.coverage.articles.map((a) => [a.id, a]));
+    const when = (iso) => (iso ? new Date(iso).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "");
+    const groups = (t.storylines || []).map((st) => {
+      const arts = st.articleIds.map((id) => byId.get(id)).filter(Boolean);
+      return `<details class="story"><summary><b>${esc(st.title)}</b> <span class="tag">${arts.length} article${arts.length === 1 ? "" : "s"}</span><div class="small muted">${esc(st.summary)}</div></summary>
+        <ol class="small">${arts.map((a) => `<li>${link(a.url, a.title)} <span class="muted">· ${esc(a.outlet)}${a.publishedAt ? " · " + esc(when(a.publishedAt)) : ""}</span></li>`).join("")}</ol></details>`;
+    }).join("");
+    const top = (t.coverage.topOutlets || []).map((o) => `${esc(o.name)} (${o.count})`).join(", ");
+    return `<div class="profile-section"><h4>Full coverage: ${t.coverage.total.toLocaleString()} articles from ${t.coverage.outletCount} outlets</h4>
+      <p class="small muted">Every article Google News and GDELT indexed for "${esc(t.coverage.subject)}" in the last ${t.coverage.hours} hours, grouped by storyline. Click a storyline to see all its articles.${top ? ` Most active outlets: ${top}.` : ""}</p>
+      ${groups}</div>`;
+  }
+
+  function coverageCsv(t) {
+    const q = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const rows = [["#", "Published (UTC)", "Outlet", "Headline", "Storyline", "Language", "Country", "Found via", "URL"]];
+    for (const a of t.coverage?.articles || []) rows.push([a.id, a.publishedAt || "", a.outlet, a.title, a.storyline || "", a.language || "", a.country || "", a.via || "", a.url]);
+    return "\ufeff" + rows.map((r) => r.map(q).join(",")).join("\r\n");
+  }
+
   function tipSheetText(t) {
     const L = [];
     L.push(`TIP SHEET: ${t.subject}`, `${t.timeframe || ""}`, `Generated ${new Date(t.generatedAt).toLocaleString()}`, "");
@@ -169,7 +194,16 @@ const PW = (() => {
     sec("PR angles & opportunities", t.pitchAngles.map((x) => `- ${x}`));
     sec("Watch-outs", t.risks.map((x) => `- ${x}`));
     sec("Upcoming", t.upcoming.map((u) => `- ${u.date}: ${u.event}`));
-    sec("Sources", (t.sources || []).map((x, i) => `${i + 1}. ${x.title} ${x.url}`));
+    sec("Key sources", (t.sources || []).map((x, i) => `${i + 1}. ${x.title} ${x.url}`));
+    if (t.coverage?.total) {
+      const byId = new Map(t.coverage.articles.map((a) => [a.id, a]));
+      L.push(`FULL COVERAGE: ${t.coverage.total} articles from ${t.coverage.outletCount} outlets (last ${t.coverage.hours} hours)`, "");
+      for (const st of t.storylines || []) {
+        L.push(`${st.title} (${st.articleIds.length})`);
+        for (const id of st.articleIds) { const a = byId.get(id); if (a) L.push(`- ${a.title} (${a.outlet}${a.publishedAt ? ", " + a.publishedAt.slice(0, 16).replace("T", " ") + " UTC" : ""}) ${a.url}`); }
+        L.push("");
+      }
+    }
     return L.join("\n");
   }
 
@@ -196,5 +230,5 @@ const PW = (() => {
   }
 
   document.addEventListener("DOMContentLoaded", layout);
-  return { tipSheetHtml, tipSheetText, esc, fmt, flag, api, getAccount, setAccount, apiKey, personRow, profileHtml, modal, bindPersonClicks, BRAND };
+  return { coverageCsv, tipSheetHtml, tipSheetText, esc, fmt, flag, api, getAccount, setAccount, apiKey, personRow, profileHtml, modal, bindPersonClicks, BRAND };
 })();
