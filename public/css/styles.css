@@ -202,3 +202,17 @@ td code { white-space: nowrap; }
 .site-footer .container { display: flex; justify-content: space-between; gap: 24px; flex-wrap: wrap; }
 .site-footer nav { display: flex; gap: 18px; flex-wrap: wrap; }
 .site-footer a { color: var(--ink-2); }
+
+/* Tip sheet */
+.tipsheet { padding: 22px; }
+.tipsheet ol { padding-left: 20px; }
+.toolbar { display: flex; gap: 8px; flex-wrap: wrap; padding: 14px 22px 0; }
+.scope { display: flex; gap: 14px; align-items: center; font-size: .88rem; color: var(--muted); margin: -4px 0 12px; }
+.scope label { display: inline-flex; gap: 6px; align-items: center; font-weight: 500; margin: 0; cursor: pointer; }
+.scope input { width: auto; }
+@media print {
+  .site-header, .site-footer, .sidebar, .searchbar, .scope, .results-head, .toolbar, #who, .explorer > aside, h1 { display: none !important; }
+  .explorer { display: block; padding: 0; }
+  .results { border: 0; }
+  a { color: inherit; }
+}

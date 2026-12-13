@@ -4,7 +4,8 @@ A NewsAPI-style platform focused on **people**: journalists, creators, influence
 
 - **Website**: landing page with a live AI demo, Explorer app, docs, pricing, sign-up/login, account dashboard with API key and usage.
 - **REST API** (`/v1/...`): API-key auth, daily rate limits per plan, NewsAPI-style JSON responses (`status`, `totalResults`, `people`).
-- **AI search** (Claude): describe who you need in plain English; Claude ranks matches from the database and gives a reason for each.
+- **Live web search** (`/v1/ask`): one box for everything. "Fashion editors in Paris" finds **real people on the live web** (sourced), and everyone found is saved, so the database grows without limit. "Everything on Kim Kardashian in the last 24 hours" builds a **PR tip sheet** (key developments, social highlights, brand mentions, sentiment, PR angles, watch-outs, sources), which you can copy or print to PDF.
+- **Database AI search** (Claude): natural-language search over the people you've saved (plus the sample data).
 - **Public Lookup** (Claude + live web search): research any public figure's *professional* profile (role, outlet, beats, public socials, recent coverage, pitch angles), with sources. Results can be saved into your database.
 
 ## Run it
@@ -24,7 +25,10 @@ Without `ANTHROPIC_API_KEY`, everything still works except Public Lookup, and AI
 | GET | `/v1/people` | Search + filters (`q, type, topics, country, city, organization, language, minFollowers, minInfluence, source, sortBy, page, pageSize`) |
 | GET | `/v1/people/{id}` | One profile |
 | GET | `/v1/top-people` | Most influential, filterable |
-| GET/POST | `/v1/ai/search` | Natural-language search (`query`, `limit`) |
+| POST | `/v1/ask` | Smart live-web request: finds people or builds a tip sheet |
+| POST | `/v1/people/discover` | Find real people on the web matching a description (auto-saved) |
+| POST | `/v1/tipsheet` | Live PR tip sheet on a public figure or brand |
+| GET/POST | `/v1/ai/search` | Natural-language search over the saved database (`query`, `limit`) |
 | GET/POST | `/v1/public/lookup` | Web research on a public figure (`name`, `context`) |
 | POST | `/v1/public/save` | Save a lookup result to the database |
 | GET | `/v1/organizations`, `/v1/facets`, `/v1/account` | Reference data, your usage |

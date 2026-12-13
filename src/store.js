@@ -1,4 +1,5 @@
 // Tiny JSON-file persistence layer. Swap for Postgres/SQLite when you outgrow it.
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -42,7 +43,7 @@ export function savePublicPerson(person) {
     person.id = publicPeople[existing].id;
     publicPeople[existing] = person;
   } else {
-    person.id = `pw_pub_${Date.now().toString(36)}`;
+    person.id = `pw_pub_${Date.now().toString(36)}${crypto.randomBytes(3).toString("hex")}`;
     publicPeople.unshift(person);
   }
   writeJson("public-people.json", publicPeople);

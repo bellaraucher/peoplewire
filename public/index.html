@@ -16,7 +16,7 @@
       <div>
         <span class="eyebrow">✦ AI-powered people search for PR & marketing</span>
         <h1>Find the right people to pitch, with one API</h1>
-        <p class="lead">Search journalists, creators, podcasters and executives in plain English. Research any public figure from the open web, with every fact sourced.</p>
+        <p class="lead">Find real journalists, creators and executives on the live web in plain English, and get instant PR tip sheets on any public figure, with every fact sourced.</p>
         <div class="hero-cta">
           <a class="btn btn-primary btn-lg" href="/register">Get free API key →</a>
           <a class="btn btn-ghost btn-lg" href="/explorer">Open the Explorer</a>
@@ -50,10 +50,11 @@
         <p class="muted">PeopleWire is a JSON API with a built-in search assistant. Build media lists, find influencers, or run research on a spokesperson, from your own tools or our Explorer.</p>
       </div>
       <div class="cards">
-        <div class="card"><div class="icon">✦</div><h3>AI search</h3><p class="muted">Describe who you need the way you'd brief a colleague. Claude reads the whole database and ranks the best matches, with a reason for each.</p></div>
+        <div class="card"><div class="icon">✦</div><h3>Live AI people search</h3><p class="muted">Describe who you need the way you'd brief a colleague. Claude searches the live web for real matching people and explains why each one fits.</p></div>
+        <div class="card"><div class="icon">📰</div><h3>Tip sheets</h3><p class="muted">"Everything on Kim Kardashian in the last 24 hours." Get a sourced briefing with key developments, sentiment, PR angles and watch-outs, ready to copy or print.</p></div>
         <div class="card"><div class="icon">🌐</div><h3>Public Lookup</h3><p class="muted">Research any public figure from the live web: role, outlet, beats, public socials, recent coverage and pitch angles. Every fact comes with a source.</p></div>
         <div class="card"><div class="icon">⚡</div><h3>Structured filters</h3><p class="muted">Filter by type, topic, country, city, outlet, language, follower count and influence score. Sort by relevance, reach or recency.</p></div>
-        <div class="card"><div class="icon">🗂</div><h3>Build your own database</h3><p class="muted">Save Public Lookup results with one call. They become searchable alongside the core dataset, so your media lists grow as you research.</p></div>
+        <div class="card"><div class="icon">🗂</div><h3>A database that never stops growing</h3><p class="muted">Every person found on the web is saved automatically, so your media database grows with every search, with no fixed size.</p></div>
       </div>
     </div>
   </section>
@@ -148,7 +149,7 @@ r = requests.get(
   }).catch(() => {});
 
   // Live demo
-  const examples = ["tech reporters in London who cover AI", "fashion influencers with over 1M followers", "podcasters talking about startups", "climate journalists in Europe"];
+  const examples = ["everything on Kim Kardashian in the last 24 hours", "tech reporters in London who cover AI", "fashion influencers with over 1M followers", "podcasters talking about startups"];
   const hints = document.getElementById("demo-hints");
   hints.innerHTML = examples.map((e) => `<span class="chip">${PW.esc(e)}</span>`).join("");
   const input = document.getElementById("demo-q");
@@ -160,12 +161,26 @@ r = requests.get(
   async function run() {
     const q = input.value.trim();
     if (!q) return;
+    // Logged-in users get the live web; visitors get the sample database plus a nudge.
+    if (PW.apiKey()) {
+      out.innerHTML = `<div class="empty"><span class="spinner"></span> Searching the live web… 30–90 seconds</div>`;
+      try {
+        const r = await PW.api.ask(q, 8);
+        if (r.mode === "tipsheet") {
+          out.innerHTML = PW.tipSheetHtml(r.tipsheet) + `<div style="padding:0 22px 16px"><a href="/explorer?q=${encodeURIComponent(q)}">Open in Explorer to copy or print →</a></div>`;
+        } else {
+          found.clear(); r.people.forEach((p) => found.set(p.id, p));
+          out.innerHTML = `<div class="small muted" style="padding:8px 12px">${PW.esc(r.interpretation)}</div>` + (r.people.length ? r.people.map(PW.personRow).join("") : `<div class="empty">No matches found.</div>`);
+        }
+      } catch (err) { out.innerHTML = `<div class="alert alert-error" style="margin:10px">${PW.esc(err.message)}</div>`; }
+      return;
+    }
     out.innerHTML = `<div class="empty"><span class="spinner"></span> Searching…</div>`;
     try {
       const r = await PW.api.aiSearch(q, 8);
       found.clear(); r.people.forEach((p) => found.set(p.id, p));
-      out.innerHTML = `<div class="small muted" style="padding:8px 12px">${PW.esc(r.interpretation)}</div>` +
-        (r.people.length ? r.people.map(PW.personRow).join("") : `<div class="empty">No matches. Try a broader description.</div>`);
+      out.innerHTML = `<div class="alert alert-info small" style="margin:10px">Demo results come from sample data. <a href="/register">Create a free account</a> to search the live web for real people and get news tip sheets.</div>` +
+        (r.people.length ? r.people.map(PW.personRow).join("") : `<div class="empty">No matches in the sample data.</div>`);
     } catch (err) {
       out.innerHTML = `<div class="alert alert-error" style="margin:10px">${PW.esc(err.message)}</div>`;
     }

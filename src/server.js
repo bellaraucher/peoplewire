@@ -7,7 +7,7 @@ try { process.loadEnvFile(); } catch { /* no .env file - fine */ }
 
 const { allPeople, getPerson, savePublicPerson, findUserByEmail, findUserByKey, addUser, saveUsers, addLead } = await import("./store.js");
 const { searchPeople, facets, PERSON_TYPES } = await import("./search.js");
-const { aiSearch, publicLookup, profileToPerson, aiEnabled, AIError } = await import("./ai.js");
+const { aiSearch, publicLookup, tipSheet, webDiscover, classifyRequest, profileToPerson, aiEnabled, AIError } = await import("./ai.js");
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -16,8 +16,8 @@ app.use(express.json({ limit: "200kb" }));
 
 // ---- Plans & limits ---------------------------------------------------------
 export const PLANS = {
-  developer: { name: "Developer", price: 0, daily: 100, aiDaily: 25, lookupDaily: 5 },
-  business: { name: "Business", price: 399, daily: 25000, aiDaily: 2500, lookupDaily: 300 },
+  developer: { name: "Developer", price: 0, daily: 100, aiDaily: 25, lookupDaily: 25 },
+  business: { name: "Business", price: 399, daily: 25000, aiDaily: 2500, lookupDaily: 1000 },
   enterprise: { name: "Enterprise", price: null, daily: 1_000_000, aiDaily: 50000, lookupDaily: 5000 },
 };
 
@@ -64,7 +64,7 @@ function requireKey(kind = "requests") {
     if (user.usage?.date !== today()) user.usage = { date: today(), requests: 0, ai: 0, lookups: 0 };
     const limit = { requests: plan.daily, ai: plan.aiDaily, lookups: plan.lookupDaily }[kind];
     if (user.usage.requests >= plan.daily || (kind !== "requests" && user.usage[kind] >= limit)) {
-      return fail(res, 429, "rateLimited", `You have exceeded your ${plan.name} plan's daily ${kind === "requests" ? "request" : kind === "ai" ? "AI search" : "public lookup"} limit. Upgrade for more.`);
+      return fail(res, 429, "rateLimited", `You have exceeded your ${plan.name} plan's daily ${kind === "requests" ? "request" : kind === "ai" ? "AI search" : "live web search"} limit. Upgrade for more.`);
     }
     user.usage.requests++;
     if (kind !== "requests") user.usage[kind]++;
@@ -83,6 +83,14 @@ const handleAiError = (req, res, err, kind) => {
   console.error(err);
   return fail(res, 500, "unexpectedError", "Something went wrong on our side.");
 };
+
+function saveDiscovered(people, user) {
+  return people.map((p) => {
+    const { match, ...record } = p;
+    const saved = savePublicPerson({ ...record, savedBy: user?.email || "web-search" });
+    return { ...saved, match };
+  });
+}
 
 // ---- Endpoint handlers (shared by /v1 and the public demo) -------------------
 const handlers = {
@@ -129,6 +137,35 @@ const handlers = {
       res.json({ status: "ok", profile });
     } catch (err) { handleAiError(req, res, err, "lookups"); }
   },
+  // Live web people search. Everyone found is saved, so the database grows with every search.
+  async discover(req, res) {
+    try {
+      const query = req.body?.query ?? req.query.query ?? req.query.q;
+      const r = await webDiscover(query, { limit: req.body?.limit ?? req.query.limit });
+      res.json({ status: "ok", mode: "web", ...r, totalResults: r.people.length, people: saveDiscovered(r.people, req.user) });
+    } catch (err) { handleAiError(req, res, err, "lookups"); }
+  },
+  // One box for everything: routes to people discovery or a tip sheet.
+  async ask(req, res) {
+    try {
+      const query = String(req.body?.query ?? req.query.query ?? req.query.q ?? "").trim();
+      if (!query) return fail(res, 400, "parameterMissing", "The 'query' parameter is required.");
+      const route = await classifyRequest(query);
+      if (route.intent === "briefing") {
+        const sheet = await tipSheet(query);
+        return res.json({ status: "ok", mode: "tipsheet", interpretation: route.interpretation, tipsheet: sheet });
+      }
+      const r = await webDiscover(query, { limit: req.body?.limit ?? req.query.limit });
+      res.json({ status: "ok", mode: "web", interpretation: r.interpretation, totalResults: r.people.length, people: saveDiscovered(r.people, req.user) });
+    } catch (err) { handleAiError(req, res, err, "lookups"); }
+  },
+  async tipSheet(req, res) {
+    try {
+      const request = req.body?.request ?? req.query.request ?? req.query.q;
+      const sheet = await tipSheet(request);
+      res.json({ status: "ok", tipsheet: sheet });
+    } catch (err) { handleAiError(req, res, err, "lookups"); }
+  },
   savePublic(req, res) {
     const profile = req.body?.profile;
     if (!profile?.name) return fail(res, 400, "parameterMissing", "Send the 'profile' object returned by /v1/public/lookup.");
@@ -141,7 +178,6 @@ const handlers = {
 // ---- Public API v1 (API key required) ----------------------------------------
 const v1 = express.Router();
 v1.get("/people", requireKey(), handlers.people);
-v1.get("/people/:id", requireKey(), handlers.person);
 v1.get("/top-people", requireKey(), handlers.topPeople);
 v1.get("/organizations", requireKey(), handlers.organizations);
 v1.get("/facets", requireKey(), handlers.facets);
@@ -150,6 +186,13 @@ v1.post("/ai/search", requireKey("ai"), handlers.aiSearch);
 v1.get("/public/lookup", requireKey("lookups"), handlers.publicLookup);
 v1.post("/public/lookup", requireKey("lookups"), handlers.publicLookup);
 v1.post("/public/save", requireKey(), handlers.savePublic);
+v1.get("/tipsheet", requireKey("lookups"), handlers.tipSheet);
+v1.get("/people/discover", requireKey("lookups"), handlers.discover);
+v1.post("/people/discover", requireKey("lookups"), handlers.discover);
+v1.get("/ask", requireKey("lookups"), handlers.ask);
+v1.post("/ask", requireKey("lookups"), handlers.ask);
+v1.get("/people/:id", requireKey(), handlers.person);
+v1.post("/tipsheet", requireKey("lookups"), handlers.tipSheet);
 v1.get("/account", requireKey(), (req, res) => res.json({ status: "ok", account: publicUser(req.user) }));
 v1.use((req, res) => fail(res, 404, "endpointNotFound", `Unknown endpoint ${req.method} /v1${req.path}. See /docs.`));
 app.use("/v1", v1);

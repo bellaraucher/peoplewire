@@ -37,6 +37,8 @@ const PW = (() => {
     people: (params) => { const q = new URLSearchParams(params).toString(); return apiKey() ? request(`/v1/people?${q}`, { key: apiKey() }) : request(`/api/demo/people?${q}`); },
     person: (id) => (apiKey() ? request(`/v1/people/${encodeURIComponent(id)}`, { key: apiKey() }) : request(`/api/demo/people/${encodeURIComponent(id)}`)),
     aiSearch: (query, limit = 12) => (apiKey() ? request(`/v1/ai/search`, { method: "POST", key: apiKey(), body: { query, limit } }) : request(`/api/demo/ai-search`, { method: "POST", body: { query } })),
+    ask: (query, limit = 10) => request(`/v1/ask`, { method: "POST", key: apiKey(), body: { query, limit } }),
+    tipsheet: (req) => request(`/v1/tipsheet`, { method: "POST", key: apiKey(), body: { request: req } }),
     lookup: (name, context) => request(`/v1/public/lookup`, { method: "POST", key: apiKey(), body: { name, context } }),
     savePublic: (profile) => request(`/v1/public/save`, { method: "POST", key: apiKey(), body: { profile } }),
     facets: () => request(`/api/demo/facets`),
@@ -80,7 +82,7 @@ const PW = (() => {
     return `<div class="person" data-id="${esc(p.id)}">
       ${avatar(p.name)}
       <div>
-        <h4>${esc(p.name)} <span class="badge b-${esc(p.type)}">${esc(p.type)}</span>${p.source === "public_web" ? ` <span class="badge b-public">public web</span>` : ""}</h4>
+        <h4>${esc(p.name)} <span class="badge b-${esc(p.type)}">${esc(p.type)}</span>${p.source === "public_web" ? ` <span class="badge b-public">real · web</span>` : ` <span class="badge b-analyst" title="Fictional sample profile">sample</span>`}</h4>
         <div class="meta">${esc(sub)} · ${flag(p.location?.country)} ${esc(p.location?.city || "")}</div>
         <div class="tags">${(p.topics || []).map((t) => `<span class="tag">${esc(t)}</span>`).join("")}</div>
         ${m.reason ? `<div class="reason">✦ ${esc(m.reason)}</div>` : ""}
@@ -130,6 +132,47 @@ const PW = (() => {
       <div class="small muted" style="margin-top:18px">ID: <code>${esc(p.id || "not saved")}</code>${p.updatedAt ? ` · Updated ${esc(p.updatedAt)}` : ""}</div>`;
   }
 
+  // ---- Tip sheets ----
+  const CAT = { news: "📰", social: "💬", business: "💼", entertainment: "🎬", legal: "⚖️", philanthropy: "🤝", event: "📅", other: "•" };
+  function tipSheetHtml(t) {
+    const link = (url, text) => { const u = safeUrl(url); return u ? `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(text)}</a>` : esc(text); };
+    const list = (items) => items.map((x) => `<li>${esc(x)}</li>`).join("");
+    const sentimentColor = { positive: "b-executive", negative: "b-influencer", mixed: "b-spokesperson", neutral: "b-analyst" }[t.sentiment?.overall] || "b-analyst";
+    return `<div class="tipsheet">
+      <div class="small muted">TIP SHEET · ${esc(t.timeframe || "")}</div>
+      <h2 style="margin:6px 0 4px">${esc(t.subject)}</h2>
+      <div class="small muted">${esc(t.subjectType || "")} · Generated ${esc(new Date(t.generatedAt).toLocaleString())}</div>
+      ${t.headline ? `<div class="alert alert-info" style="margin-top:14px"><b>Top line:</b> ${esc(t.headline)}</div>` : ""}
+      ${t.coverageNote ? `<div class="small muted" style="margin-bottom:10px">${esc(t.coverageNote)}</div>` : ""}
+      ${t.summary.length ? `<div class="profile-section"><h4>Summary</h4><ul>${list(t.summary)}</ul></div>` : ""}
+      ${t.developments.length ? `<div class="profile-section"><h4>Key developments</h4><ul>${t.developments.map((d) => `<li style="margin-bottom:10px">${CAT[d.category] || "•"} <b>${link(d.url, d.headline)}</b><br><span class="small">${esc(d.summary)}</span><br><span class="small muted">${esc(d.outlet || "")}${d.date ? " · " + esc(d.date) : ""}</span></li>`).join("")}</ul></div>` : ""}
+      ${t.socialHighlights.length ? `<div class="profile-section"><h4>Social highlights</h4><ul>${t.socialHighlights.map((x) => `<li><b>${esc(x.platform)}</b>: ${link(x.url, x.summary)} <span class="small muted">${esc(x.date || "")}</span></li>`).join("")}</ul></div>` : ""}
+      ${t.brandMentions.length ? `<div class="profile-section"><h4>Brand mentions</h4><ul>${t.brandMentions.map((b) => `<li><b>${esc(b.brand)}</b>: ${esc(b.context)}</li>`).join("")}</ul></div>` : ""}
+      ${t.sentiment?.overall ? `<div class="profile-section"><h4>Sentiment</h4><span class="badge ${sentimentColor}">${esc(t.sentiment.overall)}</span> <span class="small">${esc(t.sentiment.note || "")}</span></div>` : ""}
+      ${t.pitchAngles.length ? `<div class="profile-section"><h4>PR angles & opportunities</h4><ul>${list(t.pitchAngles)}</ul></div>` : ""}
+      ${t.risks.length ? `<div class="profile-section"><h4>Watch-outs</h4><ul>${list(t.risks)}</ul></div>` : ""}
+      ${t.upcoming.length ? `<div class="profile-section"><h4>Upcoming</h4><ul>${t.upcoming.map((u) => `<li><b>${esc(u.date)}</b>: ${esc(u.event)}</li>`).join("")}</ul></div>` : ""}
+      ${t.sources?.length ? `<div class="profile-section"><h4>Sources (${t.sources.length})</h4><ol class="small">${t.sources.map((x) => `<li>${link(x.url, x.title || x.url)}</li>`).join("")}</ol></div>` : ""}
+    </div>`;
+  }
+  function tipSheetText(t) {
+    const L = [];
+    L.push(`TIP SHEET: ${t.subject}`, `${t.timeframe || ""}`, `Generated ${new Date(t.generatedAt).toLocaleString()}`, "");
+    if (t.headline) L.push(`TOP LINE: ${t.headline}`, "");
+    if (t.coverageNote) L.push(t.coverageNote, "");
+    const sec = (title, rows) => { if (rows.length) L.push(title.toUpperCase(), ...rows, ""); };
+    sec("Summary", t.summary.map((x) => `- ${x}`));
+    sec("Key developments", t.developments.map((d) => `- ${d.headline} (${[d.outlet, d.date].filter(Boolean).join(", ")})\n  ${d.summary}${d.url ? `\n  ${d.url}` : ""}`));
+    sec("Social highlights", t.socialHighlights.map((x) => `- ${x.platform}: ${x.summary}${x.url ? ` (${x.url})` : ""}`));
+    sec("Brand mentions", t.brandMentions.map((b) => `- ${b.brand}: ${b.context}`));
+    if (t.sentiment?.overall) L.push(`SENTIMENT: ${t.sentiment.overall}. ${t.sentiment.note || ""}`, "");
+    sec("PR angles & opportunities", t.pitchAngles.map((x) => `- ${x}`));
+    sec("Watch-outs", t.risks.map((x) => `- ${x}`));
+    sec("Upcoming", t.upcoming.map((u) => `- ${u.date}: ${u.event}`));
+    sec("Sources", (t.sources || []).map((x, i) => `${i + 1}. ${x.title} ${x.url}`));
+    return L.join("\n");
+  }
+
   function modal(html) {
     const bg = document.createElement("div");
     bg.className = "modal-bg";
@@ -153,5 +196,5 @@ const PW = (() => {
   }
 
   document.addEventListener("DOMContentLoaded", layout);
-  return { esc, fmt, flag, api, getAccount, setAccount, apiKey, personRow, profileHtml, modal, bindPersonClicks, BRAND };
+  return { tipSheetHtml, tipSheetText, esc, fmt, flag, api, getAccount, setAccount, apiKey, personRow, profileHtml, modal, bindPersonClicks, BRAND };
 })();

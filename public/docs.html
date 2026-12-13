@@ -16,6 +16,9 @@
     <a href="#errors">Errors</a>
     <a href="#limits">Rate limits</a>
     <h5>Endpoints</h5>
+    <a href="#ask">/v1/ask</a>
+    <a href="#discover">/v1/people/discover</a>
+    <a href="#tipsheet">/v1/tipsheet</a>
     <a href="#people">/v1/people</a>
     <a href="#person">/v1/people/{id}</a>
     <a href="#top-people">/v1/top-people</a>
@@ -59,7 +62,45 @@
 
     <h2 id="limits">Rate limits</h2>
     <p>Limits reset daily (UTC). Every response includes <code>X-RateLimit-Limit</code> and <code>X-RateLimit-Remaining</code> headers.</p>
-    <table id="limits-table"><tr><th>Plan</th><th>Requests / day</th><th>AI searches / day</th><th>Public lookups / day</th></tr></table>
+    <table id="limits-table"><tr><th>Plan</th><th>Requests / day</th><th>Database AI searches / day</th><th>Live web searches / day</th></tr></table>
+
+    <h2 id="ask">Ask (live web)</h2>
+    <div class="endpoint"><span class="method post">POST</span> /v1/ask</div>
+    <p>One endpoint for everything. Send any request in plain English and PeopleWire decides what to do:</p>
+    <ul>
+      <li><b>Finding people</b>, e.g. <i>"fashion editors in Paris"</i>: searches the live web for real matching people. Returns <code>"mode": "web"</code> and a <code>people</code> array, like <a href="#discover">/v1/people/discover</a>.</li>
+      <li><b>About a person or brand</b>, e.g. <i>"everything on Kim Kardashian in the last 24 hours"</i>: builds a tip sheet. Returns <code>"mode": "tipsheet"</code> and a <code>tipsheet</code> object, like <a href="#tipsheet">/v1/tipsheet</a>.</li>
+    </ul>
+<pre>curl -X POST https://your-domain.com/v1/ask \
+  -H <span class="s">"X-Api-Key: YOUR_API_KEY"</span> -H <span class="s">"Content-Type: application/json"</span> \
+  -d <span class="s">'{"query":"everything on Kim Kardashian in the last 24 hours"}'</span></pre>
+    <p class="small muted">Live web requests take 30–90 seconds and count against your daily live web quota.</p>
+
+    <h2 id="discover">Discover people on the web</h2>
+    <div class="endpoint"><span class="method post">POST</span> /v1/people/discover</div>
+    <p>Finds <b>real people</b> on the live web who match a description, with no fixed database size. Each result includes sources, and a <code>match</code> with a score and a reason. <b>Every person found is saved to the database</b>, so they're searchable afterwards with <code>/v1/people</code> (<code>source=public_web</code>).</p>
+    <table>
+      <tr><th>Body field</th><th>Description</th></tr>
+      <tr><td><code>query</code> <span class="muted">required</span></td><td>Who you're looking for, e.g. <code>"podcasters who interview fintech founders"</code>.</td></tr>
+      <tr><td><code>limit</code></td><td>Maximum people, 1–20 (default 10).</td></tr>
+    </table>
+
+    <h2 id="tipsheet">Tip sheet</h2>
+    <div class="endpoint"><span class="method post">POST</span> /v1/tipsheet</div>
+    <p>A live, sourced PR briefing on a public figure or brand for a timeframe you choose. Send <code>{ "request": "everything on &lt;name&gt; in the last 24 hours" }</code>. If you don't give a timeframe, it covers the last 7 days.</p>
+<pre>{
+  <span class="s">"status"</span>: <span class="s">"ok"</span>,
+  <span class="s">"tipsheet"</span>: {
+    <span class="s">"subject"</span>: <span class="s">"..."</span>, <span class="s">"timeframe"</span>: <span class="s">"Last 24 hours (Dec 12-13, 2026)"</span>,
+    <span class="s">"headline"</span>: <span class="s">"..."</span>, <span class="s">"summary"</span>: [<span class="s">"..."</span>],
+    <span class="s">"developments"</span>: [{ <span class="s">"headline"</span>, <span class="s">"summary"</span>, <span class="s">"date"</span>, <span class="s">"outlet"</span>, <span class="s">"url"</span>, <span class="s">"category"</span> }],
+    <span class="s">"socialHighlights"</span>: [...], <span class="s">"brandMentions"</span>: [...],
+    <span class="s">"sentiment"</span>: { <span class="s">"overall"</span>: <span class="s">"mixed"</span>, <span class="s">"note"</span>: <span class="s">"..."</span> },
+    <span class="s">"pitchAngles"</span>: [...], <span class="s">"risks"</span>: [...], <span class="s">"upcoming"</span>: [...],
+    <span class="s">"coverageNote"</span>: <span class="s">"..."</span>, <span class="s">"sources"</span>: [{ <span class="s">"title"</span>, <span class="s">"url"</span> }]
+  }
+}</pre>
+    <p class="small muted">Tip sheets cover public figures and brands, and only their public activity. Unconfirmed reports are labelled as unconfirmed.</p>
 
     <h2 id="people">Search people</h2>
     <div class="endpoint"><span class="method">GET</span> /v1/people</div>

@@ -43,8 +43,8 @@
     $("key").textContent = shown ? a.apiKey : a.apiKey.slice(0, 7) + "•".repeat(24);
     $("plan").textContent = a.planName;
     const bar = (label, used, max) => `<div class="small" style="margin-top:12px">${label} <span class="muted" style="float:right">${used} / ${max.toLocaleString()}</span></div><div class="meter"><i style="width:${Math.min(100, (used / max) * 100)}%"></i></div>`;
-    $("usage").innerHTML = bar("Requests", a.usage.requests, a.limits.daily) + bar("AI searches", a.usage.ai, a.limits.aiDaily) + bar("Public lookups", a.usage.lookups, a.limits.lookupDaily);
-    $("snippet").textContent = `curl -X POST ${location.origin}/v1/ai/search \\\n  -H "X-Api-Key: ${shown ? a.apiKey : "YOUR_API_KEY"}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"query": "beauty creators in Los Angeles", "limit": 5}'`;
+    $("usage").innerHTML = bar("Requests", a.usage.requests, a.limits.daily) + bar("Database AI searches", a.usage.ai, a.limits.aiDaily) + bar("Live web searches", a.usage.lookups, a.limits.lookupDaily);
+    $("snippet").textContent = `curl -X POST ${location.origin}/v1/ask \\\n  -H "X-Api-Key: ${shown ? a.apiKey : "YOUR_API_KEY"}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"query": "beauty creators in Los Angeles"}'`;
   }
 
   async function refresh() {

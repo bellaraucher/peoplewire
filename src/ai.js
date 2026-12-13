@@ -50,12 +50,15 @@ Return the people from the catalog who best match the request, best match first.
 - Return at most the requested number of results; return fewer (or none) if few people genuinely fit.
 - "reason" is one short sentence a consultant could paste into a pitch plan, explaining why this person fits.
 - "score" is 0-100 match quality.
-- "interpretation" is one sentence restating what you searched for.`;
+- "interpretation" is one sentence restating what you searched for.
+- Set "needsWeb" to true when the catalog cannot answer the request because it asks about a specific real-world person's (or brand's) news, recent activity, coverage, social posts or anything time-bound ("today", "last 24 hours", "this week", "latest"), or when it names a specific real person who is not in the catalog. Then put that person's or brand's name in "webSubject". Otherwise set "needsWeb" to false and "webSubject" to "".`;
 
 const SEARCH_SCHEMA = {
   type: "object",
   properties: {
     interpretation: { type: "string" },
+    needsWeb: { type: "boolean" },
+    webSubject: { type: "string" },
     results: {
       type: "array",
       items: {
@@ -70,7 +73,7 @@ const SEARCH_SCHEMA = {
       },
     },
   },
-  required: ["interpretation", "results"],
+  required: ["interpretation", "needsWeb", "webSubject", "results"],
   additionalProperties: false,
 };
 
@@ -137,7 +140,14 @@ export async function aiSearch(query, { limit = 12 } = {}) {
       people.push({ ...p, match: { score: r.score, reason: r.reason } });
       if (people.length >= limit) break;
     }
-    return { mode: "ai", interpretation: parsed.interpretation, totalResults: people.length, people };
+    return {
+      mode: "ai",
+      interpretation: parsed.interpretation,
+      needsWeb: Boolean(parsed.needsWeb),
+      webSubject: parsed.webSubject || "",
+      totalResults: people.length,
+      people,
+    };
   } catch (err) {
     throw wrapApiError(err);
   }
@@ -188,6 +198,204 @@ function collectSearchSources(content) {
     }
   }
   return out;
+}
+
+// Runs a Claude request with the web search tool, resuming paused turns. Returns final text + every source read.
+async function runWebResearch({ system, content, maxUses = 6, effort = "medium" }) {
+  const messages = [{ role: "user", content }];
+  const searchSources = [];
+  let response;
+  for (let i = 0; i < 5; i++) {
+    response = await getClient().beta.messages.create({
+      model: MODEL,
+      max_tokens: 16000,
+      betas: BETAS,
+      fallbacks: "default",
+      output_config: { effort },
+      system,
+      tools: [{ type: "web_search_20260318", name: "web_search", max_uses: maxUses }],
+      messages,
+    });
+    searchSources.push(...collectSearchSources(response.content));
+    if (response.stop_reason !== "pause_turn") break;
+    messages.push({ role: "assistant", content: response.content });
+  }
+  if (response.stop_reason === "refusal") throw new AIError("aiRefused", "The AI declined this request.", 422);
+  return { text: textOf(response), searchSources };
+}
+
+function mergeSources(...lists) {
+  const byUrl = new Map();
+  for (const s of lists.flat()) if (s?.url && /^https?:\/\//.test(s.url) && !byUrl.has(s.url)) byUrl.set(s.url, { title: s.title || s.url, url: s.url });
+  return [...byUrl.values()];
+}
+
+function extractTagged(text, tag) {
+  const m = text.match(new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`));
+  const raw = m ? m[1] : text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1);
+  return JSON.parse(raw.replace(/^```(?:json)?|```$/gm, "").trim());
+}
+
+// ---------------------------------------------------------------------------
+// 3. Tip sheet: live, time-bound PR briefing on a public figure or brand
+// ---------------------------------------------------------------------------
+const TIPSHEET_INSTRUCTIONS = `You are a senior media-monitoring analyst at a PR & marketing consultancy. A consultant gives you a request such as "give me everything on <public figure> in the last 24 hours". Use web search to build a TIP SHEET: a concise, factual, sourced briefing a PR firm can send to a client or use to plan outreach.
+
+How to research:
+- Work out the subject (a public figure or brand) and the timeframe. If no timeframe is given, use the last 7 days.
+- Search several angles: breaking news, entertainment/business press, the subject's own public social posts as reported, brand deals and launches, legal or regulatory news, upcoming appearances. Run multiple searches with date words (e.g. the month and year) to find the newest items.
+- Only include items you can date inside the timeframe. If you are unsure of a date, say so in the item. If little happened in the timeframe, say that plainly in "coverageNote" and list the most recent items you found, clearly dated.
+- Prefer reputable outlets. Mark anything that is rumor or unconfirmed reporting as "unconfirmed" in its summary. Do not speculate.
+
+Scope rules:
+- Public figures and brands only, and only their public activity. Never include home addresses, private phone numbers, children's personal details, health information that has not been made public by the person, or other private information.
+- If the subject appears to be a private individual, set "isPublicFigure" to false and leave the lists empty.
+
+When done, reply with ONLY a JSON object inside <tipsheet></tipsheet> tags with exactly these keys:
+{
+  "isPublicFigure": boolean,
+  "subject": string,
+  "subjectType": string (e.g. "celebrity", "executive", "journalist", "creator", "brand", "politician"),
+  "timeframe": string (human-readable, e.g. "Last 24 hours (Dec 12-13, 2026)"),
+  "headline": string (the single most important development, one sentence),
+  "summary": string[] (3-6 bullet points, most important first),
+  "developments": [{ "headline": string, "summary": string (1-2 sentences), "date": "YYYY-MM-DD" or "", "outlet": string, "url": string, "category": one of "news","social","business","entertainment","legal","philanthropy","event","other" }],
+  "socialHighlights": [{ "platform": string, "summary": string, "date": "YYYY-MM-DD" or "", "url": string }],
+  "brandMentions": [{ "brand": string, "context": string }],
+  "sentiment": { "overall": one of "positive","neutral","negative","mixed", "note": string },
+  "pitchAngles": string[] (3-5 concrete, timely angles or opportunities for PR/marketing teams),
+  "risks": string[] (reputational watch-outs or sensitivities to be aware of; may be empty),
+  "upcoming": [{ "date": string, "event": string }],
+  "coverageNote": string,
+  "sources": [{ "title": string, "url": string }]
+}`;
+
+export async function tipSheet(request) {
+  request = String(request ?? "").trim().slice(0, 500);
+  if (!request) throw new AIError("parameterMissing", "The 'request' parameter is required.", 400);
+  if (!aiEnabled()) throw new AIError("aiNotConfigured", "Tip sheets need ANTHROPIC_API_KEY to be set on the server.", 503);
+  const now = new Date();
+  try {
+    const { text, searchSources } = await runWebResearch({
+      system: TIPSHEET_INSTRUCTIONS,
+      content: `Current date and time (UTC): ${now.toISOString()}\nRequest: ${request}`,
+      maxUses: 8,
+    });
+    let sheet;
+    try {
+      sheet = extractTagged(text, "tipsheet");
+    } catch {
+      throw new AIError("aiError", "The tip sheet could not be assembled. Please try again.", 502);
+    }
+    for (const k of ["summary", "developments", "socialHighlights", "brandMentions", "pitchAngles", "risks", "upcoming"]) if (!Array.isArray(sheet[k])) sheet[k] = [];
+    sheet.sources = mergeSources(sheet.sources || [], searchSources).slice(0, 20);
+    sheet.request = request;
+    sheet.generatedAt = now.toISOString();
+    return sheet;
+  } catch (err) {
+    throw wrapApiError(err);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 4. Router: decide whether a request is "find people" or "brief me on someone"
+// ---------------------------------------------------------------------------
+const ROUTER_SCHEMA = {
+  type: "object",
+  properties: {
+    intent: { type: "string", enum: ["discover", "briefing"] },
+    subject: { type: "string" },
+    interpretation: { type: "string" },
+  },
+  required: ["intent", "subject", "interpretation"],
+  additionalProperties: false,
+};
+
+export async function classifyRequest(query) {
+  const response = await getClient().beta.messages.create({
+    model: MODEL,
+    max_tokens: 2000,
+    betas: BETAS,
+    fallbacks: "default",
+    output_config: { effort: "low", format: { type: "json_schema", schema: ROUTER_SCHEMA } },
+    system: `You route requests for a PR & marketing people-intelligence tool.
+- "discover": the user wants a LIST of people matching a description (e.g. "fintech reporters in New York", "beauty creators with 1M+ followers", "podcasters who interview founders").
+- "briefing": the user wants information, news, coverage or activity ABOUT a specific named person or brand (e.g. "everything on Kim Kardashian in the last 24 hours", "what has Elon Musk said this week", "Taylor Swift news").
+"subject" is the named person/brand for briefings, or "" for discover. "interpretation" restates the request in one short sentence.`,
+    messages: [{ role: "user", content: query }],
+  });
+  if (response.stop_reason === "refusal") throw new AIError("aiRefused", "The AI declined this request.", 422);
+  return JSON.parse(textOf(response));
+}
+
+// ---------------------------------------------------------------------------
+// 5. Web discovery: find real people matching a description on the live web
+// ---------------------------------------------------------------------------
+const DISCOVER_INSTRUCTIONS = `You are a media researcher at a PR & marketing consultancy. Given a description of the kind of people a consultant needs (journalists, editors, creators, influencers, podcasters, executives, analysts, spokespeople...), use web search to find REAL people who match it right now.
+
+How to research:
+- Run several searches: outlet staff and author pages, recent bylines on the topic, podcast directories, creator lists, conference speaker lists, LinkedIn-style public bios as reported by the web.
+- Prefer people who are currently active (recent articles, episodes or posts). Verify each person's current role from a recent source.
+- Respect every constraint in the request (location, beat/topic, platform, audience size, language). If audience size is requested, only include it when a source gives a figure.
+- Never invent people, roles or links. Only include someone if a source supports them.
+
+Scope rules: only public, professional information. Never include home addresses, personal phone numbers, personal email addresses or family details. A publicly listed work/press contact is fine.
+
+When done, reply with ONLY a JSON object inside <people></people> tags:
+{
+  "interpretation": string (one sentence restating what you searched for),
+  "people": [{
+    "name": string,
+    "type": one of ${JSON.stringify(PERSON_TYPES)},
+    "title": string,
+    "organization": string,
+    "location": { "city": string, "country": ISO 3166-1 alpha-2 code or "" },
+    "topics": string[] (2-5 lowercase beats/topics),
+    "bio": string (1-2 sentences),
+    "socials": { "x": string|null, "linkedin": string|null, "instagram": string|null, "tiktok": string|null, "youtube": string|null, "website": string|null },
+    "followers": number|null (only if a source states it),
+    "pressContact": string|null,
+    "recentActivity": [{ "headline": string, "outlet": string, "date": "YYYY-MM-DD" or "", "url": string }] (1-3 items),
+    "whyMatch": string (one sentence a consultant could paste into a media plan),
+    "matchScore": integer 0-100,
+    "sources": [{ "title": string, "url": string }]
+  }] (best match first)
+}`;
+
+export async function webDiscover(query, { limit = 10 } = {}) {
+  query = String(query ?? "").trim().slice(0, 500);
+  if (!query) throw new AIError("parameterMissing", "The 'query' parameter is required.", 400);
+  if (!aiEnabled()) throw new AIError("aiNotConfigured", "Live web search needs ANTHROPIC_API_KEY to be set on the server.", 503);
+  limit = Math.min(20, Math.max(1, Number(limit) || 10));
+  try {
+    const { text, searchSources } = await runWebResearch({
+      system: DISCOVER_INSTRUCTIONS,
+      content: `Today's date: ${new Date().toISOString().slice(0, 10)}\nFind up to ${limit} people for this request: ${query}`,
+      maxUses: 8,
+    });
+    let parsed;
+    try {
+      parsed = extractTagged(text, "people");
+    } catch {
+      throw new AIError("aiError", "The search results could not be assembled. Please try again.", 502);
+    }
+    const now = new Date().toISOString();
+    const people = (parsed.people || []).filter((p) => p?.name).slice(0, limit).map((p) => {
+      const person = profileToPerson({
+        ...p,
+        pitchAngles: [],
+        confidence: "medium",
+        retrievedAt: now,
+        sources: mergeSources(p.sources || [], (p.recentActivity || []).map((a) => ({ title: a.headline, url: a.url }))),
+      });
+      person.audience.followers = Number.isFinite(p.followers) ? p.followers : null;
+      person.match = { score: p.matchScore ?? null, reason: p.whyMatch || null };
+      return person;
+    });
+    return { interpretation: parsed.interpretation || query, people, searchedSources: searchSources.length };
+  } catch (err) {
+    throw wrapApiError(err);
+  }
 }
 
 const slugify = (s) => String(s).toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
