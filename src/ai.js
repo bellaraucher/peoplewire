@@ -243,7 +243,7 @@ const TIPSHEET_INSTRUCTIONS = `You are a senior media-monitoring analyst at a PR
 
 How to research:
 - Work out the subject (a public figure or brand) and the timeframe. If no timeframe is given, use the last 7 days.
-- Search several angles: breaking news, entertainment/business press, the subject's own public social posts as reported, brand deals and launches, legal or regulatory news, upcoming appearances. Run multiple searches with date words (e.g. the month and year) to find the newest items.
+- Search several angles: breaking news, entertainment/business press, the subject's own public social posts as reported, brand deals and launches, legal or regulatory news, upcoming appearances. Run multiple searches with date words (e.g. the month and year) to find the newest items. You have up to 14 searches: use them to cover every angle before writing.
 - Only include items you can date inside the timeframe. If you are unsure of a date, say so in the item. If little happened in the timeframe, say that plainly in "coverageNote" and list the most recent items you found, clearly dated.
 - Prefer reputable outlets. Mark anything that is rumor or unconfirmed reporting as "unconfirmed" in its summary. Do not speculate.
 
@@ -267,7 +267,7 @@ When done, reply with ONLY a JSON object inside <tipsheet></tipsheet> tags with 
   "risks": string[] (reputational watch-outs or sensitivities to be aware of; may be empty),
   "upcoming": [{ "date": string, "event": string }],
   "coverageNote": string,
-  "sources": [{ "title": string, "url": string }]
+  "sources": [{ "title": string, "url": string }] (only sources you actually relied on for facts in this tip sheet, with outlet and date in the title where known; exclude shop pages, product listings and pages you skimmed but did not use)
 }`;
 
 export async function tipSheet(request) {
@@ -279,7 +279,7 @@ export async function tipSheet(request) {
     const { text, searchSources } = await runWebResearch({
       system: TIPSHEET_INSTRUCTIONS,
       content: `Current date and time (UTC): ${now.toISOString()}\nRequest: ${request}`,
-      maxUses: 8,
+      maxUses: 14,
     });
     let sheet;
     try {
@@ -288,7 +288,14 @@ export async function tipSheet(request) {
       throw new AIError("aiError", "The tip sheet could not be assembled. Please try again.", 502);
     }
     for (const k of ["summary", "developments", "socialHighlights", "brandMentions", "pitchAngles", "risks", "upcoming"]) if (!Array.isArray(sheet[k])) sheet[k] = [];
-    sheet.sources = mergeSources(sheet.sources || [], searchSources).slice(0, 20);
+    // Only list sources the tip sheet actually relies on: the ones Claude cited plus any linked items.
+    // Pages it merely skimmed while searching are left out (used only if nothing was cited).
+    const cited = mergeSources(
+      sheet.sources || [],
+      sheet.developments.map((d) => ({ title: [d.outlet, d.headline].filter(Boolean).join(": "), url: d.url })),
+      sheet.socialHighlights.map((x) => ({ title: `${x.platform}: ${x.summary}`, url: x.url })),
+    );
+    sheet.sources = (cited.length ? cited : mergeSources(searchSources)).slice(0, 25);
     sheet.request = request;
     sheet.generatedAt = now.toISOString();
     return sheet;
