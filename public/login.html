@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Log in – PeopleWire</title>
+  <link rel="stylesheet" href="/css/styles.css" />
+</head>
+<body>
+<header id="site-header"></header>
+<main class="auth">
+  <form class="card" id="form">
+    <h2>Log in</h2>
+    <div id="msg"></div>
+    <div class="field"><label for="email">Email</label><input id="email" type="email" required autocomplete="email" /></div>
+    <div class="field"><label for="password">Password</label><input id="password" type="password" required autocomplete="current-password" /></div>
+    <button class="btn btn-primary btn-lg" style="width:100%" type="submit">Log in</button>
+    <p class="small muted center" style="margin-top:16px">New here? <a href="/register">Get a free API key</a></p>
+  </form>
+</main>
+<footer id="site-footer"></footer>
+<script src="/js/app.js"></script>
+<script>
+  document.getElementById("form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      const { account } = await PW.api.request("/api/auth/login", { method: "POST", body: { email: document.getElementById("email").value, password: document.getElementById("password").value } });
+      PW.setAccount(account);
+      location.href = "/account";
+    } catch (err) {
+      document.getElementById("msg").innerHTML = `<div class="alert alert-error">${PW.esc(err.message)}</div>`;
+    }
+  });
+</script>
+</body>
+</html>

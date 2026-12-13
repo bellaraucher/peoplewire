@@ -1,0 +1,214 @@
+import express from "express";
+import crypto from "node:crypto";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+try { process.loadEnvFile(); } catch { /* no .env file - fine */ }
+
+const { allPeople, getPerson, savePublicPerson, findUserByEmail, findUserByKey, addUser, saveUsers, addLead } = await import("./store.js");
+const { searchPeople, facets, PERSON_TYPES } = await import("./search.js");
+const { aiSearch, publicLookup, profileToPerson, aiEnabled, AIError } = await import("./ai.js");
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const app = express();
+app.disable("x-powered-by");
+app.use(express.json({ limit: "200kb" }));
+
+// ---- Plans & limits ---------------------------------------------------------
+export const PLANS = {
+  developer: { name: "Developer", price: 0, daily: 100, aiDaily: 25, lookupDaily: 5 },
+  business: { name: "Business", price: 399, daily: 25000, aiDaily: 2500, lookupDaily: 300 },
+  enterprise: { name: "Enterprise", price: null, daily: 1_000_000, aiDaily: 50000, lookupDaily: 5000 },
+};
+
+const today = () => new Date().toISOString().slice(0, 10);
+
+// ---- Helpers ----------------------------------------------------------------
+const fail = (res, status, code, message) => res.status(status).json({ status: "error", code, message });
+
+function hashPassword(password, salt = crypto.randomBytes(16).toString("hex")) {
+  return { salt, hash: crypto.scryptSync(password, salt, 64).toString("hex") };
+}
+const newApiKey = () => "pw_" + crypto.randomBytes(20).toString("hex");
+
+function publicUser(u) {
+  const plan = PLANS[u.plan] || PLANS.developer;
+  const usage = u.usage?.date === today() ? u.usage : { date: today(), requests: 0, ai: 0, lookups: 0 };
+  return { name: u.name, email: u.email, company: u.company, plan: u.plan, planName: plan.name, apiKey: u.apiKey, createdAt: u.createdAt, usage, limits: plan };
+}
+
+// Simple in-memory IP limiter for unauthenticated demo endpoints.
+const ipHits = new Map();
+function ipLimit(max, windowMs) {
+  return (req, res, next) => {
+    const key = req.ip + req.path;
+    const now = Date.now();
+    const hits = (ipHits.get(key) || []).filter((t) => now - t < windowMs);
+    if (hits.length >= max) return fail(res, 429, "rateLimited", "Demo limit reached. Create a free API key for higher limits.");
+    hits.push(now);
+    ipHits.set(key, hits);
+    next();
+  };
+}
+
+// API-key auth + metering. `kind` is "requests" | "ai" | "lookups".
+function requireKey(kind = "requests") {
+  return (req, res, next) => {
+    const key = req.get("X-Api-Key") || req.query.apiKey || (req.get("Authorization") || "").replace(/^Bearer\s+/i, "");
+    if (!key) return fail(res, 401, "apiKeyMissing", "Your API key is missing. Append it to the URL with ?apiKey=, or use the X-Api-Key header.");
+    const user = findUserByKey(key);
+    if (!user) return fail(res, 401, "apiKeyInvalid", "Your API key hasn't been entered correctly. Double check it and try again.");
+    if (user.disabled) return fail(res, 401, "apiKeyDisabled", "Your API key has been disabled.");
+
+    const plan = PLANS[user.plan] || PLANS.developer;
+    if (user.usage?.date !== today()) user.usage = { date: today(), requests: 0, ai: 0, lookups: 0 };
+    const limit = { requests: plan.daily, ai: plan.aiDaily, lookups: plan.lookupDaily }[kind];
+    if (user.usage.requests >= plan.daily || (kind !== "requests" && user.usage[kind] >= limit)) {
+      return fail(res, 429, "rateLimited", `You have exceeded your ${plan.name} plan's daily ${kind === "requests" ? "request" : kind === "ai" ? "AI search" : "public lookup"} limit. Upgrade for more.`);
+    }
+    user.usage.requests++;
+    if (kind !== "requests") user.usage[kind]++;
+    saveUsers();
+    res.set("X-RateLimit-Limit", String(plan.daily));
+    res.set("X-RateLimit-Remaining", String(plan.daily - user.usage.requests));
+    req.user = user;
+    next();
+  };
+}
+
+const handleAiError = (req, res, err, kind) => {
+  // Don't charge the user's quota for requests that failed on our side.
+  if (req.user && err?.status >= 500) { req.user.usage.requests--; req.user.usage[kind]--; saveUsers(); }
+  if (err instanceof AIError) return fail(res, err.status, err.code, err.message);
+  console.error(err);
+  return fail(res, 500, "unexpectedError", "Something went wrong on our side.");
+};
+
+// ---- Endpoint handlers (shared by /v1 and the public demo) -------------------
+const handlers = {
+  people(req, res) {
+    const r = searchPeople(req.query);
+    res.json({ status: "ok", ...r });
+  },
+  person(req, res) {
+    const p = getPerson(req.params.id);
+    if (!p) return fail(res, 404, "personNotFound", `No person found with id '${req.params.id}'.`);
+    res.json({ status: "ok", person: p });
+  },
+  topPeople(req, res) {
+    const r = searchPeople({ ...req.query, q: "", sortBy: "influence", pageSize: req.query.pageSize || 10 });
+    res.json({ status: "ok", totalResults: r.totalResults, people: r.people });
+  },
+  organizations(req, res) {
+    const pool = req.query.type ? allPeople().filter((p) => p.type === req.query.type) : allPeople();
+    const m = new Map();
+    for (const p of pool) {
+      const o = m.get(p.organization) || { name: p.organization, peopleCount: 0, types: new Set(), countries: new Set() };
+      o.peopleCount++; o.types.add(p.type); o.countries.add(p.location.country);
+      m.set(p.organization, o);
+    }
+    const organizations = [...m.values()].sort((a, b) => b.peopleCount - a.peopleCount).map((o) => ({ ...o, types: [...o.types], countries: [...o.countries] }));
+    res.json({ status: "ok", totalResults: organizations.length, organizations });
+  },
+  facets(req, res) {
+    res.json({ status: "ok", ...facets() });
+  },
+  async aiSearch(req, res) {
+    try {
+      const query = req.body?.query ?? req.query.query ?? req.query.q;
+      const limit = req.body?.limit ?? req.query.limit;
+      const r = await aiSearch(query, { limit });
+      res.json({ status: "ok", ...r });
+    } catch (err) { handleAiError(req, res, err, "ai"); }
+  },
+  async publicLookup(req, res) {
+    try {
+      const name = req.body?.name ?? req.query.name;
+      const context = req.body?.context ?? req.query.context;
+      const profile = await publicLookup(name, context);
+      res.json({ status: "ok", profile });
+    } catch (err) { handleAiError(req, res, err, "lookups"); }
+  },
+  savePublic(req, res) {
+    const profile = req.body?.profile;
+    if (!profile?.name) return fail(res, 400, "parameterMissing", "Send the 'profile' object returned by /v1/public/lookup.");
+    if (profile.isPublicFigure === false) return fail(res, 422, "notPublicFigure", "Only public professional profiles can be saved.");
+    const person = savePublicPerson({ ...profileToPerson(profile), savedBy: req.user?.email });
+    res.status(201).json({ status: "ok", person });
+  },
+};
+
+// ---- Public API v1 (API key required) ----------------------------------------
+const v1 = express.Router();
+v1.get("/people", requireKey(), handlers.people);
+v1.get("/people/:id", requireKey(), handlers.person);
+v1.get("/top-people", requireKey(), handlers.topPeople);
+v1.get("/organizations", requireKey(), handlers.organizations);
+v1.get("/facets", requireKey(), handlers.facets);
+v1.get("/ai/search", requireKey("ai"), handlers.aiSearch);
+v1.post("/ai/search", requireKey("ai"), handlers.aiSearch);
+v1.get("/public/lookup", requireKey("lookups"), handlers.publicLookup);
+v1.post("/public/lookup", requireKey("lookups"), handlers.publicLookup);
+v1.post("/public/save", requireKey(), handlers.savePublic);
+v1.get("/account", requireKey(), (req, res) => res.json({ status: "ok", account: publicUser(req.user) }));
+v1.use((req, res) => fail(res, 404, "endpointNotFound", `Unknown endpoint ${req.method} /v1${req.path}. See /docs.`));
+app.use("/v1", v1);
+
+// ---- Website API (auth, demo) -----------------------------------------------
+const site = express.Router();
+const demoLimit = ipLimit(30, 60 * 60 * 1000);
+site.get("/demo/people", demoLimit, (req, res) => handlers.people({ query: { ...req.query, pageSize: Math.min(10, Number(req.query.pageSize) || 10) } }, res));
+site.get("/demo/people/:id", demoLimit, handlers.person);
+site.get("/demo/facets", handlers.facets);
+site.post("/demo/ai-search", ipLimit(10, 60 * 60 * 1000), (req, res) => handlers.aiSearch({ query: req.query, body: { ...req.body, limit: Math.min(8, Number(req.body?.limit) || 8) } }, res));
+
+site.get("/status", (req, res) => res.json({ status: "ok", ai: aiEnabled(), people: allPeople().length, types: PERSON_TYPES, plans: PLANS }));
+
+site.post("/auth/register", (req, res) => {
+  const { name, email, password, company } = req.body || {};
+  if (!name || !email || !password) return fail(res, 400, "parameterMissing", "Name, email and password are required.");
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return fail(res, 400, "parameterInvalid", "Please enter a valid email address.");
+  if (String(password).length < 8) return fail(res, 400, "parameterInvalid", "Password must be at least 8 characters.");
+  if (findUserByEmail(email)) return fail(res, 409, "accountExists", "An account with this email already exists. Log in instead.");
+  const { salt, hash } = hashPassword(password);
+  const user = addUser({
+    name: String(name).slice(0, 100), email: email.toLowerCase(), company: String(company || "").slice(0, 100),
+    salt, hash, apiKey: newApiKey(), plan: "developer", createdAt: new Date().toISOString(),
+    usage: { date: today(), requests: 0, ai: 0, lookups: 0 },
+  });
+  res.status(201).json({ status: "ok", account: publicUser(user) });
+});
+
+site.post("/auth/login", (req, res) => {
+  const { email, password } = req.body || {};
+  const user = email && findUserByEmail(email);
+  if (!user || !password) return fail(res, 401, "invalidCredentials", "Incorrect email or password.");
+  const { hash } = hashPassword(password, user.salt);
+  if (!crypto.timingSafeEqual(Buffer.from(hash, "hex"), Buffer.from(user.hash, "hex"))) return fail(res, 401, "invalidCredentials", "Incorrect email or password.");
+  res.json({ status: "ok", account: publicUser(user) });
+});
+
+site.post("/account/rotate-key", requireKey(), (req, res) => {
+  req.user.apiKey = newApiKey();
+  saveUsers();
+  res.json({ status: "ok", account: publicUser(req.user) });
+});
+
+site.post("/contact-sales", ipLimit(5, 60 * 60 * 1000), (req, res) => {
+  const { name, email, company, message, plan } = req.body || {};
+  if (!name || !email) return fail(res, 400, "parameterMissing", "Name and email are required.");
+  addLead({ name, email, company, message: String(message || "").slice(0, 2000), plan, at: new Date().toISOString() });
+  res.json({ status: "ok", message: "Thanks! Our team will be in touch within one business day." });
+});
+app.use("/api", site);
+
+// ---- Static website ----------------------------------------------------------
+const pub = path.join(here, "..", "public");
+app.use(express.static(pub, { extensions: ["html"] }));
+app.use((req, res) => res.status(404).sendFile(path.join(pub, "404.html")));
+
+const PORT = Number(process.env.PORT || 3000);
+app.listen(PORT, () => {
+  console.log(`PeopleWire running at http://localhost:${PORT}`);
+  console.log(`  ${allPeople().length} people loaded · AI search ${aiEnabled() ? "ENABLED" : "disabled (set ANTHROPIC_API_KEY to enable)"}`);
+});

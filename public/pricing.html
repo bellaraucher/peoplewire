@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Pricing – PeopleWire</title>
+  <link rel="stylesheet" href="/css/styles.css" />
+</head>
+<body>
+<header id="site-header"></header>
+<main>
+  <section>
+    <div class="container">
+      <div class="section-head center" style="margin:0 auto 40px">
+        <h1 style="font-size:2.4rem">Simple, transparent pricing</h1>
+        <p class="muted">Start free while you build. Upgrade when you go live with clients.</p>
+      </div>
+      <div class="plans">
+        <div class="plan">
+          <h3>Developer</h3>
+          <div class="price">$0<small>/month</small></div>
+          <p class="muted small">For testing and personal projects.</p>
+          <ul>
+            <li>100 requests / day</li>
+            <li>25 AI searches / day</li>
+            <li>5 Public Lookups / day</li>
+            <li>Full people database</li>
+            <li class="no">Commercial use</li>
+            <li class="no">Priority support</li>
+          </ul>
+          <a class="btn btn-ghost" href="/register">Get API key</a>
+        </div>
+        <div class="plan featured">
+          <h3>Business</h3>
+          <div class="price">$399<small>/month</small></div>
+          <p class="muted small">For agencies and in-house PR teams.</p>
+          <ul>
+            <li>25,000 requests / day</li>
+            <li>2,500 AI searches / day</li>
+            <li>300 Public Lookups / day</li>
+            <li>Commercial use</li>
+            <li>Saved profiles & team sharing</li>
+            <li>Email support</li>
+          </ul>
+          <a class="btn btn-primary" href="#contact" data-plan="business">Upgrade to Business</a>
+        </div>
+        <div class="plan">
+          <h3>Enterprise</h3>
+          <div class="price">Custom</div>
+          <p class="muted small">For large consultancies and platforms.</p>
+          <ul>
+            <li>Custom volume</li>
+            <li>Bring your own data sources</li>
+            <li>Private deployment</li>
+            <li>SSO & audit logs</li>
+            <li>SLA & dedicated support</li>
+            <li>Custom AI workflows</li>
+          </ul>
+          <a class="btn btn-ghost" href="#contact" data-plan="enterprise">Contact sales</a>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="alt" id="contact">
+    <div class="container" style="max-width:640px">
+      <h2>Talk to sales</h2>
+      <p class="muted">Tell us about your team and we'll set you up.</p>
+      <form id="sales-form" class="card">
+        <div id="sales-msg"></div>
+        <div class="field"><label for="s-name">Name</label><input id="s-name" required /></div>
+        <div class="field"><label for="s-email">Work email</label><input id="s-email" type="email" required /></div>
+        <div class="field"><label for="s-company">Company</label><input id="s-company" /></div>
+        <div class="field"><label for="s-plan">Plan</label><select id="s-plan"><option value="business">Business</option><option value="enterprise">Enterprise</option></select></div>
+        <div class="field"><label for="s-msg">How will you use PeopleWire?</label><textarea id="s-msg" rows="4"></textarea></div>
+        <button class="btn btn-primary" type="submit">Send</button>
+      </form>
+    </div>
+  </section>
+</main>
+<footer id="site-footer"></footer>
+<script src="/js/app.js"></script>
+<script>
+  document.querySelectorAll("[data-plan]").forEach((a) => a.addEventListener("click", () => (document.getElementById("s-plan").value = a.dataset.plan)));
+  document.getElementById("sales-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const msg = document.getElementById("sales-msg");
+    try {
+      const r = await PW.api.request("/api/contact-sales", { method: "POST", body: {
+        name: document.getElementById("s-name").value, email: document.getElementById("s-email").value,
+        company: document.getElementById("s-company").value, plan: document.getElementById("s-plan").value, message: document.getElementById("s-msg").value } });
+      msg.innerHTML = `<div class="alert alert-ok">${PW.esc(r.message)}</div>`;
+      e.target.reset();
+    } catch (err) { msg.innerHTML = `<div class="alert alert-error">${PW.esc(err.message)}</div>`; }
+  });
+</script>
+</body>
+</html>

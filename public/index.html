@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>PeopleWire – Search journalists, creators & public voices with a simple API</title>
+  <meta name="description" content="PeopleWire is a people-intelligence API for PR and marketing teams. Search journalists, creators, podcasters and executives with AI, and research any public figure from the open web." />
+  <link rel="stylesheet" href="/css/styles.css" />
+</head>
+<body>
+<header id="site-header"></header>
+
+<main>
+  <section class="hero">
+    <div class="container grid">
+      <div>
+        <span class="eyebrow">✦ AI-powered people search for PR & marketing</span>
+        <h1>Find the right people to pitch, with one API</h1>
+        <p class="lead">Search journalists, creators, podcasters and executives in plain English. Research any public figure from the open web, with every fact sourced.</p>
+        <div class="hero-cta">
+          <a class="btn btn-primary btn-lg" href="/register">Get free API key →</a>
+          <a class="btn btn-ghost btn-lg" href="/explorer">Open the Explorer</a>
+        </div>
+        <p class="small muted" style="margin-top:14px">Free for development · No credit card required</p>
+      </div>
+
+      <div class="demo">
+        <form class="demo-bar" id="demo-form">
+          <input id="demo-q" placeholder="Try: tech reporters in London who cover AI" autocomplete="off" />
+          <button class="btn btn-primary" type="submit">Search</button>
+        </form>
+        <div class="demo-hint" id="demo-hints"></div>
+        <div class="demo-body" id="demo-results"><div class="empty">Ask for anyone: <i>"podcast hosts who talk about personal finance"</i></div></div>
+      </div>
+    </div>
+    <div class="container">
+      <div class="stats" id="stats">
+        <div class="stat"><b id="stat-people">—</b><span>People profiles</span></div>
+        <div class="stat"><b id="stat-orgs">—</b><span>Outlets & organizations</span></div>
+        <div class="stat"><b id="stat-topics">—</b><span>Topics & beats</span></div>
+        <div class="stat"><b id="stat-countries">—</b><span>Countries</span></div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="container">
+      <div class="section-head">
+        <h2>Everything a PR team needs to find its people</h2>
+        <p class="muted">PeopleWire is a JSON API with a built-in search assistant. Build media lists, find influencers, or run research on a spokesperson, from your own tools or our Explorer.</p>
+      </div>
+      <div class="cards">
+        <div class="card"><div class="icon">✦</div><h3>AI search</h3><p class="muted">Describe who you need the way you'd brief a colleague. Claude reads the whole database and ranks the best matches, with a reason for each.</p></div>
+        <div class="card"><div class="icon">🌐</div><h3>Public Lookup</h3><p class="muted">Research any public figure from the live web: role, outlet, beats, public socials, recent coverage and pitch angles. Every fact comes with a source.</p></div>
+        <div class="card"><div class="icon">⚡</div><h3>Structured filters</h3><p class="muted">Filter by type, topic, country, city, outlet, language, follower count and influence score. Sort by relevance, reach or recency.</p></div>
+        <div class="card"><div class="icon">🗂</div><h3>Build your own database</h3><p class="muted">Save Public Lookup results with one call. They become searchable alongside the core dataset, so your media lists grow as you research.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="alt">
+    <div class="container split">
+      <div>
+        <h2>Simple REST, JSON results</h2>
+        <p class="muted">Send a request with your API key and get back clean JSON. It works with any language, any tool, any CRM.</p>
+        <ul class="muted">
+          <li><code>/v1/people</code>: search and filter profiles</li>
+          <li><code>/v1/ai/search</code>: natural-language search</li>
+          <li><code>/v1/public/lookup</code>: research a public figure on the web</li>
+          <li><code>/v1/top-people</code>: most influential people by topic or country</li>
+        </ul>
+        <a class="btn btn-ghost" href="/docs">Read the docs →</a>
+      </div>
+      <div>
+        <div class="tabs">
+          <button class="tab active" data-tab="curl">cURL</button><button class="tab" data-tab="js">JavaScript</button><button class="tab" data-tab="py">Python</button><button class="tab" data-tab="resp">Response</button>
+        </div>
+        <div class="tab-panel">
+<pre data-panel="curl"><span class="c"># Natural-language search</span>
+curl -X POST https://your-domain.com/v1/ai/search \
+  -H <span class="s">"X-Api-Key: YOUR_API_KEY"</span> \
+  -H <span class="s">"Content-Type: application/json"</span> \
+  -d <span class="s">'{"query": "fintech journalists in New York", "limit": 5}'</span></pre>
+<pre data-panel="js" class="hidden"><span class="k">const</span> res = <span class="k">await</span> fetch(<span class="s">"https://your-domain.com/v1/people?topics=climate&type=journalist&country=GB"</span>, {
+  headers: { <span class="s">"X-Api-Key"</span>: process.env.PEOPLEWIRE_KEY },
+});
+<span class="k">const</span> { people } = <span class="k">await</span> res.json();</pre>
+<pre data-panel="py" class="hidden"><span class="k">import</span> requests
+
+r = requests.get(
+    <span class="s">"https://your-domain.com/v1/public/lookup"</span>,
+    params={<span class="s">"name"</span>: <span class="s">"Jane Doe"</span>, <span class="s">"context"</span>: <span class="s">"tech journalist"</span>},
+    headers={<span class="s">"X-Api-Key"</span>: <span class="s">"YOUR_API_KEY"</span>},
+)
+<span class="k">print</span>(r.json()[<span class="s">"profile"</span>][<span class="s">"pitchAngles"</span>])</pre>
+<pre data-panel="resp" class="hidden">{
+  <span class="s">"status"</span>: <span class="s">"ok"</span>,
+  <span class="s">"mode"</span>: <span class="s">"ai"</span>,
+  <span class="s">"interpretation"</span>: <span class="s">"Journalists covering fintech based in New York"</span>,
+  <span class="s">"totalResults"</span>: <span class="n">5</span>,
+  <span class="s">"people"</span>: [{
+    <span class="s">"id"</span>: <span class="s">"pw_00042"</span>,
+    <span class="s">"name"</span>: <span class="s">"Maya Okafor"</span>,
+    <span class="s">"type"</span>: <span class="s">"journalist"</span>,
+    <span class="s">"organization"</span>: <span class="s">"Metro Business Review"</span>,
+    <span class="s">"topics"</span>: [<span class="s">"fintech"</span>, <span class="s">"startups"</span>],
+    <span class="s">"match"</span>: { <span class="s">"score"</span>: <span class="n">94</span>, <span class="s">"reason"</span>: <span class="s">"NYC reporter whose core beat is fintech"</span> }
+  }]
+}</pre>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="container">
+      <div class="section-head"><h2>Built for consultants and in-house teams</h2></div>
+      <div class="cards">
+        <div class="card"><h3>📰 Media lists</h3><p class="muted">Turn a launch brief into a ranked list of reporters and podcasters in seconds.</p></div>
+        <div class="card"><h3>🤝 Influencer sourcing</h3><p class="muted">Find creators by niche, region, audience size and engagement.</p></div>
+        <div class="card"><h3>🎙 Spokesperson research</h3><p class="muted">Brief clients on a journalist or exec before an interview, with sourced recent coverage.</p></div>
+        <div class="card"><h3>🧩 Plug into your stack</h3><p class="muted">Pipe results into your CRM, spreadsheets, or your own AI agents.</p></div>
+      </div>
+      <div class="center" style="margin-top:44px"><a class="btn btn-primary btn-lg" href="/register">Get your free API key</a></div>
+    </div>
+  </section>
+</main>
+
+<footer id="site-footer"></footer>
+<script src="/js/app.js"></script>
+<script>
+  // Code tabs
+  document.querySelectorAll(".tab").forEach((t) => t.addEventListener("click", () => {
+    document.querySelectorAll(".tab").forEach((x) => x.classList.toggle("active", x === t));
+    document.querySelectorAll("[data-panel]").forEach((p) => p.classList.toggle("hidden", p.dataset.panel !== t.dataset.tab));
+  }));
+
+  // Stats
+  PW.api.facets().then((f) => {
+    const total = f.types.reduce((s, t) => s + t.count, 0);
+    document.getElementById("stat-people").textContent = total.toLocaleString();
+    document.getElementById("stat-orgs").textContent = f.organizations.length;
+    document.getElementById("stat-topics").textContent = f.topics.length;
+    document.getElementById("stat-countries").textContent = f.countries.length;
+  }).catch(() => {});
+
+  // Live demo
+  const examples = ["tech reporters in London who cover AI", "fashion influencers with over 1M followers", "podcasters talking about startups", "climate journalists in Europe"];
+  const hints = document.getElementById("demo-hints");
+  hints.innerHTML = examples.map((e) => `<span class="chip">${PW.esc(e)}</span>`).join("");
+  const input = document.getElementById("demo-q");
+  const out = document.getElementById("demo-results");
+  const found = new Map();
+  PW.bindPersonClicks(out, found);
+  hints.addEventListener("click", (e) => { if (e.target.classList.contains("chip")) { input.value = e.target.textContent; run(); } });
+  document.getElementById("demo-form").addEventListener("submit", (e) => { e.preventDefault(); run(); });
+  async function run() {
+    const q = input.value.trim();
+    if (!q) return;
+    out.innerHTML = `<div class="empty"><span class="spinner"></span> Searching…</div>`;
+    try {
+      const r = await PW.api.aiSearch(q, 8);
+      found.clear(); r.people.forEach((p) => found.set(p.id, p));
+      out.innerHTML = `<div class="small muted" style="padding:8px 12px">${PW.esc(r.interpretation)}</div>` +
+        (r.people.length ? r.people.map(PW.personRow).join("") : `<div class="empty">No matches. Try a broader description.</div>`);
+    } catch (err) {
+      out.innerHTML = `<div class="alert alert-error" style="margin:10px">${PW.esc(err.message)}</div>`;
+    }
+  }
+</script>
+</body>
+</html>

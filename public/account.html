@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Account – PeopleWire</title>
+  <link rel="stylesheet" href="/css/styles.css" />
+</head>
+<body>
+<header id="site-header"></header>
+<main class="container" style="padding:40px 0 80px">
+  <div id="welcome"></div>
+  <h1 style="font-size:2rem">Your account</h1>
+  <p class="muted" id="hello"></p>
+
+  <div class="cards" style="grid-template-columns:2fr 1fr;align-items:start">
+    <div class="card">
+      <h3>API key</h3>
+      <div class="keybox"><span id="key">••••••••</span><button class="btn btn-ghost btn-sm" style="color:#fff;border-color:#3a3f63" id="show">Show</button><button class="btn btn-ghost btn-sm" style="color:#fff;border-color:#3a3f63" id="copy">Copy</button></div>
+      <p class="small muted" style="margin-top:10px">Send it in the <code>X-Api-Key</code> header. <a href="#" id="rotate">Regenerate key</a></p>
+      <h3 style="margin-top:28px">Quick start</h3>
+<pre id="snippet"></pre>
+      <a class="btn btn-primary" href="/explorer">Open the Explorer →</a>
+      <a class="btn btn-ghost" href="/docs">Read the docs</a>
+    </div>
+    <div class="card">
+      <h3>Plan: <span id="plan"></span></h3>
+      <p class="small muted">Usage today (resets at midnight UTC)</p>
+      <div id="usage"></div>
+      <a class="btn btn-ghost btn-sm" href="/pricing" style="margin-top:14px">Upgrade plan</a>
+    </div>
+  </div>
+</main>
+<footer id="site-footer"></footer>
+<script src="/js/app.js"></script>
+<script>
+  if (!PW.getAccount()) location.href = "/login";
+  const $ = (id) => document.getElementById(id);
+  let shown = false;
+
+  function render(a) {
+    $("hello").textContent = `${a.name} · ${a.email}${a.company ? " · " + a.company : ""}`;
+    $("key").textContent = shown ? a.apiKey : a.apiKey.slice(0, 7) + "•".repeat(24);
+    $("plan").textContent = a.planName;
+    const bar = (label, used, max) => `<div class="small" style="margin-top:12px">${label} <span class="muted" style="float:right">${used} / ${max.toLocaleString()}</span></div><div class="meter"><i style="width:${Math.min(100, (used / max) * 100)}%"></i></div>`;
+    $("usage").innerHTML = bar("Requests", a.usage.requests, a.limits.daily) + bar("AI searches", a.usage.ai, a.limits.aiDaily) + bar("Public lookups", a.usage.lookups, a.limits.lookupDaily);
+    $("snippet").textContent = `curl -X POST ${location.origin}/v1/ai/search \\\n  -H "X-Api-Key: ${shown ? a.apiKey : "YOUR_API_KEY"}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"query": "beauty creators in Los Angeles", "limit": 5}'`;
+  }
+
+  async function refresh() {
+    try {
+      const { account } = await PW.api.request("/v1/account", { key: PW.apiKey() });
+      PW.setAccount(account); render(account);
+    } catch { location.href = "/login"; }
+  }
+
+  $("show").addEventListener("click", () => { shown = !shown; $("show").textContent = shown ? "Hide" : "Show"; render(PW.getAccount()); });
+  $("copy").addEventListener("click", async () => { await navigator.clipboard.writeText(PW.apiKey()); $("copy").textContent = "Copied!"; setTimeout(() => ($("copy").textContent = "Copy"), 1500); });
+  $("rotate").addEventListener("click", async (e) => {
+    e.preventDefault();
+    if (!confirm("Regenerate your API key? The old key will stop working immediately.")) return;
+    const { account } = await PW.api.request("/api/account/rotate-key", { method: "POST", key: PW.apiKey() });
+    PW.setAccount(account); shown = true; $("show").textContent = "Hide"; render(account);
+  });
+  if (new URLSearchParams(location.search).has("welcome")) $("welcome").innerHTML = `<div class="alert alert-ok">🎉 Your account is ready. Here's your API key.</div>`;
+  render(PW.getAccount());
+  refresh();
+</script>
+</body>
+</html>

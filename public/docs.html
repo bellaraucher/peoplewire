@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Documentation – PeopleWire</title>
+  <link rel="stylesheet" href="/css/styles.css" />
+</head>
+<body>
+<header id="site-header"></header>
+<main class="container docs">
+  <nav>
+    <h5>Getting started</h5>
+    <a href="#introduction">Introduction</a>
+    <a href="#authentication">Authentication</a>
+    <a href="#errors">Errors</a>
+    <a href="#limits">Rate limits</a>
+    <h5>Endpoints</h5>
+    <a href="#people">/v1/people</a>
+    <a href="#person">/v1/people/{id}</a>
+    <a href="#top-people">/v1/top-people</a>
+    <a href="#ai-search">/v1/ai/search</a>
+    <a href="#public-lookup">/v1/public/lookup</a>
+    <a href="#public-save">/v1/public/save</a>
+    <a href="#organizations">/v1/organizations</a>
+    <a href="#facets">/v1/facets</a>
+    <a href="#account">/v1/account</a>
+    <h5>Reference</h5>
+    <a href="#person-object">Person object</a>
+  </nav>
+
+  <article>
+    <h2 id="introduction">Introduction</h2>
+    <p>PeopleWire is a REST API for finding the people who matter to PR and marketing campaigns: journalists, creators, influencers, podcasters, executives, analysts and spokespeople. All responses are JSON. Every successful response includes <code>"status": "ok"</code>.</p>
+    <p>Base URL: <code id="base-url">https://your-domain.com</code></p>
+
+    <h2 id="authentication">Authentication</h2>
+    <p>Every request needs an API key. <a href="/register">Get one free.</a> Pass it in any of these ways:</p>
+    <ul>
+      <li>The <code>X-Api-Key</code> HTTP header (recommended)</li>
+      <li>The <code>Authorization: Bearer YOUR_KEY</code> header</li>
+      <li>The <code>apiKey</code> query string parameter</li>
+    </ul>
+<pre>curl <span class="s">"https://your-domain.com/v1/people?q=climate"</span> -H <span class="s">"X-Api-Key: YOUR_API_KEY"</span></pre>
+    <p>Keep your key secret. Call the API from your server, not from public client code.</p>
+
+    <h2 id="errors">Errors</h2>
+    <p>Errors return an HTTP error status and a body like this:</p>
+<pre>{ <span class="s">"status"</span>: <span class="s">"error"</span>, <span class="s">"code"</span>: <span class="s">"apiKeyInvalid"</span>, <span class="s">"message"</span>: <span class="s">"Your API key hasn't been entered correctly..."</span> }</pre>
+    <table>
+      <tr><th>HTTP</th><th>Code</th><th>Meaning</th></tr>
+      <tr><td>400</td><td><code>parameterMissing</code> / <code>parameterInvalid</code></td><td>A required parameter is missing or malformed.</td></tr>
+      <tr><td>401</td><td><code>apiKeyMissing</code> / <code>apiKeyInvalid</code> / <code>apiKeyDisabled</code></td><td>Problem with your API key.</td></tr>
+      <tr><td>404</td><td><code>personNotFound</code> / <code>endpointNotFound</code></td><td>The resource doesn't exist.</td></tr>
+      <tr><td>422</td><td><code>aiRefused</code> / <code>notPublicFigure</code></td><td>The request can't be fulfilled under our usage policy.</td></tr>
+      <tr><td>429</td><td><code>rateLimited</code> / <code>aiRateLimited</code></td><td>You've hit your plan's limit, or the AI service is busy.</td></tr>
+      <tr><td>503</td><td><code>aiNotConfigured</code> / <code>aiUnavailable</code></td><td>AI features are temporarily unavailable.</td></tr>
+    </table>
+
+    <h2 id="limits">Rate limits</h2>
+    <p>Limits reset daily (UTC). Every response includes <code>X-RateLimit-Limit</code> and <code>X-RateLimit-Remaining</code> headers.</p>
+    <table id="limits-table"><tr><th>Plan</th><th>Requests / day</th><th>AI searches / day</th><th>Public lookups / day</th></tr></table>
+
+    <h2 id="people">Search people</h2>
+    <div class="endpoint"><span class="method">GET</span> /v1/people</div>
+    <p>Keyword search with structured filters. Omit <code>q</code> to browse.</p>
+    <table>
+      <tr><th>Parameter</th><th>Description</th></tr>
+      <tr><td><code>q</code></td><td>Keywords matched against name, title, organization, topics, location and bio.</td></tr>
+      <tr><td><code>type</code></td><td>Comma-separated: <code>journalist</code>, <code>influencer</code>, <code>creator</code>, <code>podcaster</code>, <code>executive</code>, <code>analyst</code>, <code>spokesperson</code>.</td></tr>
+      <tr><td><code>topics</code></td><td>Comma-separated topics or beats, e.g. <code>fintech,startups</code>. Matches any.</td></tr>
+      <tr><td><code>country</code></td><td>Comma-separated ISO 3166-1 alpha-2 codes, e.g. <code>US,GB</code>.</td></tr>
+      <tr><td><code>city</code></td><td>City name, e.g. <code>London</code>.</td></tr>
+      <tr><td><code>organization</code></td><td>Outlet or company name (partial match).</td></tr>
+      <tr><td><code>language</code></td><td>e.g. <code>Spanish</code>.</td></tr>
+      <tr><td><code>minFollowers</code> / <code>maxFollowers</code></td><td>Audience size range.</td></tr>
+      <tr><td><code>minInfluence</code></td><td>Minimum influence score, 0–100.</td></tr>
+      <tr><td><code>source</code></td><td><code>database</code> or <code>public_web</code> (profiles saved from Public Lookup).</td></tr>
+      <tr><td><code>sortBy</code></td><td><code>relevancy</code> (default with <code>q</code>), <code>influence</code> (default otherwise), <code>followers</code>, <code>recent</code>, <code>name</code>.</td></tr>
+      <tr><td><code>page</code>, <code>pageSize</code></td><td>Pagination. <code>pageSize</code> defaults to 20; the maximum is 100.</td></tr>
+    </table>
+<pre>GET /v1/people?type=journalist&topics=climate&country=GB&sortBy=influence
+
+{ <span class="s">"status"</span>: <span class="s">"ok"</span>, <span class="s">"totalResults"</span>: <span class="n">14</span>, <span class="s">"page"</span>: <span class="n">1</span>, <span class="s">"pageSize"</span>: <span class="n">20</span>, <span class="s">"people"</span>: [ <span class="c">/* Person objects */</span> ] }</pre>
+
+    <h2 id="person">Get a person</h2>
+    <div class="endpoint"><span class="method">GET</span> /v1/people/{id}</div>
+    <p>Fetch one profile by <code>id</code> or <code>slug</code>. Returns <code>{ "status": "ok", "person": {...} }</code>.</p>
+
+    <h2 id="top-people">Top people</h2>
+    <div class="endpoint"><span class="method">GET</span> /v1/top-people</div>
+    <p>The most influential people, optionally filtered by <code>type</code>, <code>topics</code> and <code>country</code>. <code>pageSize</code> defaults to 10.</p>
+
+    <h2 id="ai-search">AI search</h2>
+    <div class="endpoint"><span class="method post">POST</span> /v1/ai/search</div>
+    <p>Describe who you need in plain English. Claude reads the database, applies your constraints, and returns ranked matches. Each match includes a <code>match.score</code> (0–100) and a one-line <code>match.reason</code> you can paste into a pitch plan. <code>GET /v1/ai/search?query=...</code> also works.</p>
+    <table>
+      <tr><th>Body field</th><th>Description</th></tr>
+      <tr><td><code>query</code> <span class="muted">required</span></td><td>Natural-language request, up to 500 characters.</td></tr>
+      <tr><td><code>limit</code></td><td>Maximum results, 1–50 (default 12).</td></tr>
+    </table>
+<pre>curl -X POST https://your-domain.com/v1/ai/search \
+  -H <span class="s">"X-Api-Key: YOUR_API_KEY"</span> -H <span class="s">"Content-Type: application/json"</span> \
+  -d <span class="s">'{"query":"podcasters who would interview a female fintech founder","limit":5}'</span>
+
+{
+  <span class="s">"status"</span>: <span class="s">"ok"</span>,
+  <span class="s">"mode"</span>: <span class="s">"ai"</span>,
+  <span class="s">"interpretation"</span>: <span class="s">"Podcast hosts covering fintech, startups or founders"</span>,
+  <span class="s">"totalResults"</span>: <span class="n">5</span>,
+  <span class="s">"people"</span>: [{ ...Person, <span class="s">"match"</span>: { <span class="s">"score"</span>: <span class="n">92</span>, <span class="s">"reason"</span>: <span class="s">"Hosts a founder-interview show focused on fintech"</span> } }]
+}</pre>
+    <p class="small muted">If AI is unavailable on the server, the endpoint falls back to keyword search and returns <code>"mode": "keyword"</code>.</p>
+
+    <h2 id="public-lookup">Public Lookup</h2>
+    <div class="endpoint"><span class="method post">POST</span> /v1/public/lookup</div>
+    <p>Research any <b>public figure</b> on the live web: journalists, creators, executives, spokespeople, analysts. Claude searches public sources and returns a structured professional profile. Every profile includes the <code>sources</code> it came from. <code>GET /v1/public/lookup?name=...&amp;context=...</code> also works.</p>
+    <div class="alert alert-info small"><b>Usage policy.</b> Public Lookup collects only information a person has made public in a professional capacity: role, organization, topics, published work, public social accounts and press contacts. It never returns home addresses, personal phone numbers, family or other private details. It won't profile private individuals; for them the response has <code>isPublicFigure: false</code>.</div>
+    <table>
+      <tr><th>Body field</th><th>Description</th></tr>
+      <tr><td><code>name</code> <span class="muted">required</span></td><td>The person's full name.</td></tr>
+      <tr><td><code>context</code></td><td>Helps tell people with the same name apart, e.g. <code>"tech reporter at a UK newspaper"</code>.</td></tr>
+    </table>
+<pre>{
+  <span class="s">"status"</span>: <span class="s">"ok"</span>,
+  <span class="s">"profile"</span>: {
+    <span class="s">"isPublicFigure"</span>: <span class="k">true</span>,
+    <span class="s">"name"</span>: <span class="s">"Jane Doe"</span>, <span class="s">"type"</span>: <span class="s">"journalist"</span>, <span class="s">"title"</span>: <span class="s">"Senior Technology Reporter"</span>, <span class="s">"organization"</span>: <span class="s">"Example News"</span>,
+    <span class="s">"location"</span>: { <span class="s">"city"</span>: <span class="s">"London"</span>, <span class="s">"country"</span>: <span class="s">"GB"</span> },
+    <span class="s">"topics"</span>: [<span class="s">"artificial intelligence"</span>, <span class="s">"big tech"</span>, <span class="s">"regulation"</span>],
+    <span class="s">"bio"</span>: <span class="s">"..."</span>,
+    <span class="s">"socials"</span>: { <span class="s">"x"</span>: <span class="s">"@janedoe"</span>, <span class="s">"linkedin"</span>: <span class="s">"..."</span>, <span class="s">"website"</span>: <span class="k">null</span>, ... },
+    <span class="s">"pressContact"</span>: <span class="k">null</span>,
+    <span class="s">"recentActivity"</span>: [{ <span class="s">"headline"</span>: <span class="s">"..."</span>, <span class="s">"outlet"</span>: <span class="s">"..."</span>, <span class="s">"date"</span>: <span class="s">"2026-11-30"</span>, <span class="s">"url"</span>: <span class="s">"..."</span> }],
+    <span class="s">"pitchAngles"</span>: [<span class="s">"..."</span>],
+    <span class="s">"confidence"</span>: <span class="s">"high"</span>,
+    <span class="s">"disambiguation"</span>: <span class="s">""</span>,
+    <span class="s">"sources"</span>: [{ <span class="s">"title"</span>: <span class="s">"..."</span>, <span class="s">"url"</span>: <span class="s">"https://..."</span> }],
+    <span class="s">"retrievedAt"</span>: <span class="s">"2026-12-13T10:00:00Z"</span>
+  }
+}</pre>
+    <p class="small muted">Lookups run live web searches, so they take 20–60 seconds. They have their own daily quota.</p>
+
+    <h2 id="public-save">Save a public profile</h2>
+    <div class="endpoint"><span class="method post">POST</span> /v1/public/save</div>
+    <p>Save a profile from Public Lookup to the database. Send <code>{ "profile": { ... } }</code> exactly as the lookup returned it. The person gets an <code>id</code> and <code>"source": "public_web"</code>, and shows up in <code>/v1/people</code> and AI search. Saving a profile with the same name again updates it.</p>
+
+    <h2 id="organizations">Organizations</h2>
+    <div class="endpoint"><span class="method">GET</span> /v1/organizations</div>
+    <p>All outlets and companies in the dataset, with people counts. Optional <code>type</code> filter.</p>
+
+    <h2 id="facets">Facets</h2>
+    <div class="endpoint"><span class="method">GET</span> /v1/facets</div>
+    <p>All available types, topics, countries and organizations with counts. Use it to build filter UIs.</p>
+
+    <h2 id="account">Account</h2>
+    <div class="endpoint"><span class="method">GET</span> /v1/account</div>
+    <p>Your plan, limits and today's usage.</p>
+
+    <h2 id="person-object">The Person object</h2>
+    <table>
+      <tr><th>Field</th><th>Description</th></tr>
+      <tr><td><code>id</code>, <code>slug</code></td><td>Unique identifiers.</td></tr>
+      <tr><td><code>name</code>, <code>type</code>, <code>title</code>, <code>organization</code></td><td>Who they are and where they work.</td></tr>
+      <tr><td><code>topics</code></td><td>Beats and subjects they cover or speak about.</td></tr>
+      <tr><td><code>location</code></td><td><code>{ city, country }</code></td></tr>
+      <tr><td><code>languages</code></td><td>Languages they publish in.</td></tr>
+      <tr><td><code>bio</code></td><td>Short professional bio.</td></tr>
+      <tr><td><code>socials</code></td><td><code>{ x, linkedin, instagram, tiktok, youtube, website }</code></td></tr>
+      <tr><td><code>audience</code></td><td><code>{ followers, engagementRate, influenceScore }</code></td></tr>
+      <tr><td><code>contact</code></td><td><code>{ email, preferredChannel, pitchPreferences[] }</code></td></tr>
+      <tr><td><code>recentActivity</code></td><td>Recent articles, episodes or posts: <code>{ headline, outlet, date, url? }</code></td></tr>
+      <tr><td><code>source</code>, <code>sources</code></td><td><code>public_web</code> profiles include their citation list.</td></tr>
+      <tr><td><code>updatedAt</code></td><td>Last refresh date.</td></tr>
+    </table>
+  </article>
+</main>
+<footer id="site-footer"></footer>
+<script src="/js/app.js"></script>
+<script>
+  document.getElementById("base-url").textContent = location.origin;
+  document.querySelectorAll("pre").forEach((p) => (p.innerHTML = p.innerHTML.replaceAll("https://your-domain.com", location.origin)));
+  PW.api.status().then((s) => {
+    const t = document.getElementById("limits-table");
+    for (const p of Object.values(s.plans)) t.insertAdjacentHTML("beforeend", `<tr><td>${p.name}</td><td>${p.daily.toLocaleString()}</td><td>${p.aiDaily.toLocaleString()}</td><td>${p.lookupDaily.toLocaleString()}</td></tr>`);
+  });
+</script>
+</body>
+</html>

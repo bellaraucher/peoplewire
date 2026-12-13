@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Explorer – PeopleWire</title>
+  <link rel="stylesheet" href="/css/styles.css" />
+</head>
+<body>
+<header id="site-header"></header>
+<main class="container">
+  <div style="padding-top:32px">
+    <h1 style="font-size:2rem">Explorer</h1>
+    <p class="muted" id="who"></p>
+  </div>
+
+  <div class="explorer">
+    <aside class="sidebar">
+      <div class="card">
+        <div class="mode-switch" style="grid-template-columns:1fr">
+          <button data-mode="ai" class="active">✦ AI search</button>
+          <button data-mode="filter">⚡ Filters</button>
+          <button data-mode="public">🌐 Public lookup</button>
+        </div>
+        <div id="filters" class="hidden">
+          <div class="field"><label for="f-type">Type</label><select id="f-type"><option value="">Any</option></select></div>
+          <div class="field"><label for="f-topic">Topic</label><select id="f-topic"><option value="">Any</option></select></div>
+          <div class="field"><label for="f-country">Country</label><select id="f-country"><option value="">Any</option></select></div>
+          <div class="field"><label for="f-source">Source</label><select id="f-source"><option value="">All</option><option value="database">Database</option><option value="public_web">Saved from public web</option></select></div>
+          <div class="field"><label for="f-min">Min. followers</label><select id="f-min"><option value="">Any</option><option>10000</option><option>50000</option><option>100000</option><option>500000</option><option>1000000</option></select></div>
+          <div class="field"><label for="f-sort">Sort by</label><select id="f-sort"><option value="">Relevance / influence</option><option value="influence">Influence score</option><option value="followers">Followers</option><option value="recent">Most recently active</option><option value="name">Name</option></select></div>
+          <button class="btn btn-ghost btn-sm" id="f-reset" style="width:100%">Reset filters</button>
+        </div>
+        <div id="mode-help" class="small muted"></div>
+      </div>
+    </aside>
+
+    <div>
+      <form class="searchbar" id="search-form">
+        <input id="q" autocomplete="off" />
+        <input id="ctx" class="hidden" autocomplete="off" placeholder="Context (optional): e.g. CMO at Acme, BBC tech reporter" />
+        <button class="btn btn-primary" type="submit" id="go">Search</button>
+      </form>
+      <div class="results-head"><div id="summary" class="small muted"></div><div id="ai-badge"></div></div>
+      <div class="results" id="results"><div class="empty">Describe the people you're looking for.</div></div>
+      <div class="pager" id="pager"></div>
+    </div>
+  </div>
+</main>
+<footer id="site-footer"></footer>
+<script src="/js/app.js"></script>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const state = { mode: "ai", page: 1 };
+  const found = new Map();
+  PW.bindPersonClicks($("results"), found);
+
+  const HELP = {
+    ai: "Describe who you need in plain English. Claude ranks the best matches in the database and explains each one.",
+    filter: "Keyword search with structured filters. Leave the search box empty to browse.",
+    public: "Research any public figure on the live web. You get their professional profile with sources, and can save it to your database. Only public, professional information is collected.",
+  };
+  const PLACEHOLDER = { ai: "e.g. Beauty creators in LA with high engagement who'd review a skincare launch", filter: "Keyword, e.g. fintech, Toronto, Brightline News", public: "Full name, e.g. Jane Doe" };
+
+  $("who").innerHTML = PW.getAccount()
+    ? `Signed in as <b>${PW.esc(PW.getAccount().email)}</b>. Requests use your API key.`
+    : `You're using the public demo (rate-limited). <a href="/register">Get a free API key</a> for full results and Public Lookup.`;
+
+  function setMode(mode) {
+    state.mode = mode; state.page = 1;
+    document.querySelectorAll("[data-mode]").forEach((b) => b.classList.toggle("active", b.dataset.mode === mode));
+    $("filters").classList.toggle("hidden", mode !== "filter");
+    $("ctx").classList.toggle("hidden", mode !== "public");
+    $("q").placeholder = PLACEHOLDER[mode];
+    $("mode-help").textContent = HELP[mode];
+    $("go").textContent = mode === "public" ? "Research" : "Search";
+    $("summary").textContent = ""; $("ai-badge").innerHTML = ""; $("pager").innerHTML = "";
+    $("results").innerHTML = `<div class="empty">${PW.esc(HELP[mode])}</div>`;
+    if (mode === "public" && !PW.apiKey()) {
+      $("results").innerHTML = `<div class="empty">Public Lookup needs an API key.<br><br><a class="btn btn-primary" href="/register">Get a free key</a> <a class="btn btn-ghost" href="/login">Log in</a></div>`;
+    }
+    if (mode === "filter") runFilter();
+    history.replaceState(null, "", `?mode=${mode}`);
+  }
+  document.querySelectorAll("[data-mode]").forEach((b) => b.addEventListener("click", () => setMode(b.dataset.mode)));
+
+  // Populate filter options
+  PW.api.facets().then((f) => {
+    const opt = (sel, items, label = (x) => x.name) => items.forEach((x) => sel.insertAdjacentHTML("beforeend", `<option value="${PW.esc(x.name)}">${PW.esc(label(x))} (${x.count})</option>`));
+    opt($("f-type"), f.types);
+    opt($("f-topic"), [...f.topics].sort((a, b) => a.name.localeCompare(b.name)));
+    opt($("f-country"), f.countries, (x) => `${PW.flag(x.name)} ${x.name}`);
+  });
+  ["f-type", "f-topic", "f-country", "f-min", "f-sort", "f-source"].forEach((id) => $(id).addEventListener("change", () => { state.page = 1; runFilter(); }));
+  $("f-reset").addEventListener("click", () => { ["f-type", "f-topic", "f-country", "f-min", "f-sort", "f-source"].forEach((id) => ($(id).value = "")); $("q").value = ""; runFilter(); });
+
+  const loading = (msg) => ($("results").innerHTML = `<div class="empty"><span class="spinner"></span> ${PW.esc(msg)}</div>`);
+  const showError = (err) => ($("results").innerHTML = `<div class="alert alert-error" style="margin:10px">${PW.esc(err.message)}${err.code === "rateLimited" && !PW.apiKey() ? ` <a href="/register">Get a free API key</a>.` : ""}</div>`);
+  const renderList = (people) => {
+    found.clear(); people.forEach((p) => found.set(p.id, p));
+    $("results").innerHTML = people.length ? people.map(PW.personRow).join("") : `<div class="empty">No matches. Try broadening your search.</div>`;
+  };
+
+  async function runAI() {
+    const q = $("q").value.trim();
+    if (!q) return;
+    loading("Claude is searching the database…");
+    try {
+      const r = await PW.api.aiSearch(q, 20);
+      $("summary").textContent = `${r.totalResults} matches · ${r.interpretation}`;
+      $("ai-badge").innerHTML = r.mode === "ai" ? `<span class="badge b-podcaster">✦ AI ranked</span>` : `<span class="badge b-analyst">keyword fallback</span>`;
+      renderList(r.people);
+    } catch (err) { showError(err); }
+  }
+
+  async function runFilter() {
+    const params = { q: $("q").value.trim(), type: $("f-type").value, topics: $("f-topic").value, country: $("f-country").value, minFollowers: $("f-min").value, sortBy: $("f-sort").value, source: $("f-source").value, page: state.page, pageSize: 20 };
+    Object.keys(params).forEach((k) => params[k] === "" && delete params[k]);
+    loading("Loading…");
+    try {
+      const r = await PW.api.people(params);
+      $("summary").textContent = `${r.totalResults.toLocaleString()} people`;
+      $("ai-badge").innerHTML = "";
+      renderList(r.people);
+      const pages = Math.ceil(r.totalResults / r.pageSize);
+      $("pager").innerHTML = pages > 1 ? `<button class="btn btn-ghost btn-sm" ${state.page <= 1 ? "disabled" : ""} data-p="-1">← Prev</button><span class="small muted" style="align-self:center">Page ${state.page} of ${pages}</span><button class="btn btn-ghost btn-sm" ${state.page >= pages ? "disabled" : ""} data-p="1">Next →</button>` : "";
+    } catch (err) { showError(err); }
+  }
+  $("pager").addEventListener("click", (e) => { const d = Number(e.target.dataset.p); if (d) { state.page += d; runFilter(); scrollTo({ top: 0, behavior: "smooth" }); } });
+
+  async function runPublic() {
+    if (!PW.apiKey()) return setMode("public");
+    const name = $("q").value.trim();
+    if (!name) return;
+    loading("Researching public sources on the web… this can take 20–60 seconds");
+    $("go").disabled = true;
+    try {
+      const { profile } = await PW.api.lookup(name, $("ctx").value.trim());
+      $("summary").textContent = `Public web profile · ${profile.sources?.length || 0} sources`;
+      if (profile.isPublicFigure === false) {
+        $("results").innerHTML = `<div class="empty">No public professional profile found for <b>${PW.esc(name)}</b>.<br><span class="small">${PW.esc(profile.disambiguation || "")}</span></div>`;
+        return;
+      }
+      $("results").innerHTML = `<div style="padding:18px">${PW.profileHtml(profile, { publicProfile: true })}
+        <div style="margin-top:20px;display:flex;gap:10px"><button class="btn btn-primary" id="save">Save to my database</button><span id="save-msg" class="small muted" style="align-self:center"></span></div></div>`;
+      $("save").addEventListener("click", async () => {
+        $("save").disabled = true;
+        try {
+          const { person } = await PW.api.savePublic(profile);
+          $("save-msg").innerHTML = `Saved as <code>${PW.esc(person.id)}</code>. It's now searchable in AI search and Filters.`;
+        } catch (err) { $("save-msg").textContent = err.message; $("save").disabled = false; }
+      });
+    } catch (err) { showError(err); }
+    finally { $("go").disabled = false; }
+  }
+
+  $("search-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    state.page = 1;
+    ({ ai: runAI, filter: runFilter, public: runPublic })[state.mode]();
+  });
+
+  const params = new URLSearchParams(location.search);
+  setMode(["ai", "filter", "public"].includes(params.get("mode")) ? params.get("mode") : "ai");
+  if (params.get("q")) { $("q").value = params.get("q"); $("search-form").requestSubmit(); }
+</script>
+</body>
+</html>
