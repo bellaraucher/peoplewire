@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex" />
+  <title>Admin – PeopleWire</title>
+  <link rel="stylesheet" href="/css/styles.css" />
+</head>
+<body>
+<header id="site-header"></header>
+<main class="container" style="padding:40px 0 80px">
+  <h1 style="font-size:2rem">Admin dashboard</h1>
+  <p class="muted">Every account, what it's being used for, and keys for your customers.</p>
+  <div id="storage"></div>
+  <div id="msg"></div>
+
+  <div class="kv admin-stats" id="stats"></div>
+
+  <div class="card" style="margin-bottom:22px">
+    <h3>Create a customer API key</h3>
+    <p class="small muted">Use this when someone buys access. Send them the API key (and the password, if they want to log in to the website). Their key keeps working until you disable it.</p>
+    <form class="admin-form" id="create">
+      <div class="field"><label for="c-name">Name</label><input id="c-name" required /></div>
+      <div class="field"><label for="c-email">Email</label><input id="c-email" type="email" required /></div>
+      <div class="field"><label for="c-company">Company</label><input id="c-company" /></div>
+      <div class="field"><label for="c-plan">Plan</label><select id="c-plan"></select></div>
+      <div class="field"><label for="c-notes">Notes (only you see these)</label><input id="c-notes" placeholder="e.g. paid $399 on Dec 14" /></div>
+      <div class="field"><button class="btn btn-primary" type="submit">Create key</button></div>
+    </form>
+    <div id="created"></div>
+  </div>
+
+  <div class="card" style="margin-bottom:22px">
+    <h3>Accounts</h3>
+    <div class="table-wrap"><table class="admin-table">
+      <thead><tr><th>Account</th><th>Plan</th><th>Today</th><th>All time</th><th>Last active</th><th>API key</th><th></th></tr></thead>
+      <tbody id="users"></tbody>
+    </table></div>
+  </div>
+
+  <div class="card">
+    <h3>Contact-sales requests</h3>
+    <div id="leads" class="small muted"></div>
+  </div>
+</main>
+<footer id="site-footer"></footer>
+<script src="/js/app.js"></script>
+<script>
+  const acct = PW.getAccount();
+  if (!acct) location.href = "/login";
+  const $ = (id) => document.getElementById(id);
+  const esc = PW.esc;
+  const key = () => PW.apiKey();
+  const when = (t) => (t ? new Date(t).toLocaleString() : "—");
+  let plans = {};
+  const open = new Set();
+
+  const say = (html, kind = "ok") => { $("msg").innerHTML = `<div class="alert alert-${kind}">${html}</div>`; };
+  const call = (url, opts = {}) => PW.api.request(url, { ...opts, key: key() });
+
+  function row(u) {
+    const planSel = `<select data-plan="${esc(u.email)}" ${u.role === "admin" ? "disabled" : ""}>${Object.entries(plans).map(([id, p]) => `<option value="${id}" ${u.plan === id ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select>`;
+    const acts = (u.activity || []).map((a) => `<li>${esc(when(a.at))} · <b>${esc(a.endpoint)}</b>${a.query ? ` · “${esc(a.query)}”` : ""}</li>`).join("") || "<li>No activity yet.</li>";
+    const isOpen = open.has(u.email);
+    return `<tr class="${u.disabled ? "off" : ""}">
+      <td><b>${esc(u.name)}</b>${u.role === "admin" ? ' <span class="badge" style="background:var(--brand-soft);color:var(--brand-ink)">owner</span>' : ""}${u.disabled ? ' <span class="badge" style="background:#fff1f1;color:var(--err)">disabled</span>' : ""}<br><span class="small muted">${esc(u.email)}${u.company ? " · " + esc(u.company) : ""}</span>${u.notes ? `<br><span class="small">📝 ${esc(u.notes)}</span>` : ""}
+        <br><a href="#" class="small" data-toggle="${esc(u.email)}">${isOpen ? "Hide" : "Show"} activity (${(u.activity || []).length})</a>${isOpen ? `<ul class="activity">${acts}</ul>` : ""}</td>
+      <td>${planSel}</td>
+      <td class="small">${u.usage.requests} requests<br>${u.usage.lookups} web searches</td>
+      <td class="small">${u.totals.requests} requests<br>${u.totals.lookups || 0} web searches</td>
+      <td class="small">${esc(when(u.lastActiveAt))}<br><span class="muted">joined ${esc(new Date(u.createdAt).toLocaleDateString())}</span></td>
+      <td><code data-key="${esc(u.email)}">${esc(u.apiKey.slice(0, 7))}••••</code><br><a href="#" class="small" data-copy="${esc(u.apiKey)}">Copy</a></td>
+      <td class="small">${u.role === "admin" ? "" : `<a href="#" data-disable="${esc(u.email)}" data-v="${u.disabled ? 0 : 1}">${u.disabled ? "Enable" : "Disable"}</a><br><a href="#" data-rotate="${esc(u.email)}">New key</a><br><a href="#" data-reset="${esc(u.email)}">New password</a><br><a href="#" data-notes="${esc(u.email)}">Edit notes</a>`}</td>
+    </tr>`;
+  }
+
+  let data;
+  async function load() {
+    try { data = await call("/api/admin/overview"); }
+    catch (e) { $("stats").innerHTML = ""; say(e.status === 403 ? "This page is only for the owner account. <a href='/account'>Go to your account</a>." : esc(e.message), "error"); return; }
+    plans = data.plans;
+    $("c-plan").innerHTML = Object.entries(plans).map(([id, p]) => `<option value="${id}" ${id === "business" ? "selected" : ""}>${esc(p.name)}${p.price ? ` ($${p.price}/mo)` : ""}</option>`).join("");
+    $("storage").innerHTML = data.storage === "database"
+      ? `<div class="alert alert-ok">✅ Permanent storage is on. Accounts and keys survive restarts.</div>`
+      : `<div class="alert alert-error">⚠️ Storage is temporary: every restart or redeploy erases all customer accounts and keys (yours stays, because it's set in your host's settings). Add <code>DATABASE_URL</code> before selling keys.</div>`;
+    const s = data.stats;
+    $("stats").innerHTML = [["Accounts", s.accounts], ["Active today", s.activeToday], ["Requests today", s.requestsToday], ["Web searches today", s.webSearchesToday], ["People saved", s.savedPeople]].map(([l, v]) => `<div><b>${v}</b><span>${l}</span></div>`).join("");
+    $("users").innerHTML = data.users.map(row).join("");
+    $("leads").innerHTML = data.leads.length
+      ? `<table class="admin-table"><tr><th>When</th><th>Name</th><th>Email</th><th>Company</th><th>Plan</th><th>Message</th></tr>${data.leads.map((l) => `<tr><td>${esc(when(l.at))}</td><td>${esc(l.name)}</td><td><a href="mailto:${esc(l.email)}">${esc(l.email)}</a></td><td>${esc(l.company)}</td><td>${esc(l.plan)}</td><td>${esc(l.message)}</td></tr>`).join("")}</table>`
+      : "No requests yet.";
+  }
+
+  $("create").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      const r = await call("/api/admin/users", { method: "POST", body: { name: $("c-name").value, email: $("c-email").value, company: $("c-company").value, plan: $("c-plan").value, notes: $("c-notes").value } });
+      $("created").innerHTML = `<div class="alert alert-ok" style="margin-top:16px">Created. Send these to <b>${esc(r.user.email)}</b>. The password is shown only once.<br>API key: <code>${esc(r.user.apiKey)}</code><br>Website password: <code>${esc(r.password)}</code></div>`;
+      $("create").reset();
+      load();
+    } catch (err) { $("created").innerHTML = `<div class="alert alert-error" style="margin-top:16px">${esc(err.message)}</div>`; }
+  });
+
+  document.addEventListener("change", async (e) => {
+    const email = e.target.dataset.plan; if (!email) return;
+    try { await call(`/api/admin/users/${encodeURIComponent(email)}`, { method: "PATCH", body: { plan: e.target.value } }); say(`Plan updated for ${esc(email)}.`); load(); } catch (err) { say(esc(err.message), "error"); }
+  });
+
+  document.addEventListener("click", async (e) => {
+    const d = e.target.dataset; if (!d) return;
+    const enc = (v) => encodeURIComponent(v);
+    try {
+      if (d.toggle) { e.preventDefault(); open.has(d.toggle) ? open.delete(d.toggle) : open.add(d.toggle); $("users").innerHTML = data.users.map(row).join(""); }
+      else if (d.copy) { e.preventDefault(); await navigator.clipboard.writeText(d.copy); e.target.textContent = "Copied!"; setTimeout(() => (e.target.textContent = "Copy"), 1500); }
+      else if (d.disable) { e.preventDefault(); if (d.v === "1" && !confirm(`Disable ${d.disable}? Their API key stops working right away.`)) return; await call(`/api/admin/users/${enc(d.disable)}`, { method: "PATCH", body: { disabled: d.v === "1" } }); say(`${d.v === "1" ? "Disabled" : "Enabled"} ${esc(d.disable)}.`); load(); }
+      else if (d.rotate) { e.preventDefault(); if (!confirm(`Give ${d.rotate} a new API key? Their old key stops working right away.`)) return; const r = await call(`/api/admin/users/${enc(d.rotate)}/rotate-key`, { method: "POST" }); say(`New key for ${esc(d.rotate)}: <code>${esc(r.user.apiKey)}</code>`); load(); }
+      else if (d.reset) { e.preventDefault(); if (!confirm(`Make a new website password for ${d.reset}?`)) return; const r = await call(`/api/admin/users/${enc(d.reset)}/reset-password`, { method: "POST" }); say(`New password for ${esc(d.reset)}: <code>${esc(r.password)}</code> (shown only once).`); }
+      else if (d.notes) { e.preventDefault(); const u = data.users.find((x) => x.email === d.notes); const n = prompt("Notes (only you see these):", u?.notes || ""); if (n === null) return; await call(`/api/admin/users/${enc(d.notes)}`, { method: "PATCH", body: { notes: n } }); load(); }
+    } catch (err) { say(esc(err.message), "error"); }
+  });
+
+  load();
+</script>
+</body>
+</html>

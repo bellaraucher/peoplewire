@@ -66,7 +66,7 @@
   });
   if (new URLSearchParams(location.search).has("welcome")) $("welcome").innerHTML = `<div class="alert alert-ok">🎉 Your account is ready. Here's your API key.</div>`;
   render(PW.getAccount());
-  refresh();
+  refresh().then(() => PW.getAccount()?.isAdmin && ($("welcome").innerHTML += `<div class="alert alert-info">You're the owner. <a href="/admin">Open the admin dashboard →</a></div>`));
   PW.api.status().then((s) => {
     const c = s.connectors || {};
     const rows = [["Claude AI", s.ai], ["News: Google News + GDELT", true], ["YouTube", c.youtube], ["Bluesky profiles", c.bluesky], ["Bluesky post search", c.blueskySearch], ["Instagram (business & creator)", c.instagram], ["X (Twitter)", c.x], ["Reddit", c.reddit]];

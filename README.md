@@ -35,6 +35,12 @@ Without `ANTHROPIC_API_KEY`, everything still works except Public Lookup, and AI
 
 Full docs are at `/docs` once the app is running.
 
+## Owner account and permanent storage
+
+- `ADMIN_EMAIL` + `ADMIN_PASSWORD`: your owner login. It is recreated on every start and gets the **Admin** dashboard at `/admin` (all accounts, usage, activity, contact-sales requests, and a form to create customer API keys).
+- `ADMIN_API_KEY` (optional, 24+ characters): makes your own API key fixed forever.
+- `DATABASE_URL`: a Postgres connection string (a free Neon or Supabase database works). Accounts, keys, leads and saved people are kept there, so they survive restarts. Without it, they're stored in files that free hosts erase on restart.
+
 ## Social media connectors (optional)
 
 Set any of these to add official-API social data to tip sheets and lookups. Each one is optional; the account page shows which are on.

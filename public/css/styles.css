@@ -231,3 +231,16 @@ td code { white-space: nowrap; }
 .story[open] summary::before { content: "▾ "; }
 .story ol { margin: 10px 0 4px; }
 @media print { .story ol { display: block; } details.story > *:not(summary) { display: block !important; } }
+
+/* Admin dashboard */
+.admin-stats { grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }
+.admin-table td, .admin-table th { padding: 10px 8px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+.admin-table th { font-size: .78rem; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.admin-table select { padding: 6px 8px; width: auto; }
+.admin-table code { font-size: .8rem; word-break: break-all; }
+.admin-table tr.off td { opacity: .55; }
+.activity { margin: 6px 0 0; padding: 0; list-style: none; font-size: .82rem; color: var(--muted); max-height: 260px; overflow: auto; }
+.activity li { padding: 3px 0; border-top: 1px dashed var(--line); }
+.admin-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; align-items: end; }
+.admin-form .field { margin: 0; }
+.table-wrap { overflow-x: auto; }

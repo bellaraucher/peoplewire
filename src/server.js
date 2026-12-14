@@ -5,7 +5,8 @@ import { fileURLToPath } from "node:url";
 
 try { process.loadEnvFile(); } catch { /* no .env file - fine */ }
 
-const { allPeople, getPerson, savePublicPerson, findUserByEmail, findUserByKey, addUser, saveUsers, addLead } = await import("./store.js");
+const { allPeople, getPerson, savePublicPerson, findUserByEmail, findUserByKey, addUser, saveUsers, addLead, allUsers, allLeads, initStore, flushDb, storageMode } = await import("./store.js");
+await initStore();
 const { searchPeople, facets, PERSON_TYPES } = await import("./search.js");
 const { connectors } = await import("./social.js");
 const { aiSearch, publicLookup, tipSheet, webDiscover, classifyRequest, profileToPerson, aiEnabled, AIError } = await import("./ai.js");
@@ -35,7 +36,43 @@ const newApiKey = () => "pw_" + crypto.randomBytes(20).toString("hex");
 function publicUser(u) {
   const plan = PLANS[u.plan] || PLANS.developer;
   const usage = u.usage?.date === today() ? u.usage : { date: today(), requests: 0, ai: 0, lookups: 0 };
-  return { name: u.name, email: u.email, company: u.company, plan: u.plan, planName: plan.name, apiKey: u.apiKey, createdAt: u.createdAt, usage, limits: plan };
+  return { name: u.name, email: u.email, company: u.company, plan: u.plan, planName: plan.name, apiKey: u.apiKey, createdAt: u.createdAt, usage, limits: plan, isAdmin: u.role === "admin" };
+}
+
+// ---- Owner (admin) account ----------------------------------------------------
+// ADMIN_EMAIL + ADMIN_PASSWORD (+ optional ADMIN_API_KEY) in the host's
+// environment variables recreate the owner account on every start, so the
+// owner can always log in and keeps the same API key even without a database.
+function ensureOwner() {
+  const email = (process.env.ADMIN_EMAIL || "").trim().toLowerCase();
+  const password = process.env.ADMIN_PASSWORD || "";
+  if (!email || !password) return;
+  const fixedKey = (process.env.ADMIN_API_KEY || "").trim();
+  if (fixedKey && fixedKey.length < 24) console.warn("  ADMIN_API_KEY ignored: use at least 24 characters.");
+  let user = findUserByEmail(email);
+  if (!user) {
+    user = addUser({ name: "Owner", email, company: "PeopleWire", apiKey: newApiKey(), createdAt: new Date().toISOString(), usage: { date: today(), requests: 0, ai: 0, lookups: 0 } });
+  }
+  Object.assign(user, hashPassword(password), { role: "admin", plan: "enterprise", disabled: false });
+  if (fixedKey.length >= 24) {
+    const other = findUserByKey(fixedKey);
+    if (other && other !== user) other.apiKey = newApiKey();
+    user.apiKey = fixedKey;
+  }
+  saveUsers();
+  console.log(`  Owner account ready: ${email}`);
+}
+ensureOwner();
+
+// Remember what each key is used for, so the owner can see it on /admin.
+function recordActivity(req, user) {
+  const b = req.body && typeof req.body === "object" ? req.body : {};
+  const q = req.query || {};
+  const text = [q.query, q.q, q.name, b.query, b.q, b.name, b.request].find((v) => typeof v === "string" && v.trim()) || "";
+  user.lastActiveAt = new Date().toISOString();
+  user.totals = user.totals || { requests: 0, ai: 0, lookups: 0 };
+  user.totals.requests++;
+  user.activity = [{ at: user.lastActiveAt, endpoint: `${req.method} ${req.baseUrl}${req.path}`, query: text.slice(0, 200) }, ...(user.activity || [])].slice(0, 100);
 }
 
 // Simple in-memory IP limiter for unauthenticated demo endpoints.
@@ -69,6 +106,8 @@ function requireKey(kind = "requests") {
     }
     user.usage.requests++;
     if (kind !== "requests") user.usage[kind]++;
+    recordActivity(req, user);
+    if (kind !== "requests") user.totals[kind] = (user.totals[kind] || 0) + 1;
     saveUsers();
     res.set("X-RateLimit-Limit", String(plan.daily));
     res.set("X-RateLimit-Remaining", String(plan.daily - user.usage.requests));
@@ -229,13 +268,87 @@ site.post("/auth/login", (req, res) => {
   if (!user || !password) return fail(res, 401, "invalidCredentials", "Incorrect email or password.");
   const { hash } = hashPassword(password, user.salt);
   if (!crypto.timingSafeEqual(Buffer.from(hash, "hex"), Buffer.from(user.hash, "hex"))) return fail(res, 401, "invalidCredentials", "Incorrect email or password.");
+  if (user.disabled) return fail(res, 403, "accountDisabled", "This account has been disabled. Contact PeopleWire.");
   res.json({ status: "ok", account: publicUser(user) });
 });
 
 site.post("/account/rotate-key", requireKey(), (req, res) => {
+  if (req.user.role === "admin" && process.env.ADMIN_API_KEY) return fail(res, 400, "parameterInvalid", "Your key is set by ADMIN_API_KEY in your host's settings. Change it there.");
   req.user.apiKey = newApiKey();
   saveUsers();
   res.json({ status: "ok", account: publicUser(req.user) });
+});
+
+// ---- Owner admin -------------------------------------------------------------
+function requireAdmin(req, res, next) {
+  const key = req.get("X-Api-Key") || (req.get("Authorization") || "").replace(/^Bearer\s+/i, "");
+  const user = key && findUserByKey(key);
+  if (!user || user.role !== "admin") return fail(res, 403, "forbidden", "Admin access only.");
+  req.user = user;
+  next();
+}
+
+function adminUser(u) {
+  return { ...publicUser(u), disabled: !!u.disabled, role: u.role || "customer", notes: u.notes || "", totals: u.totals || { requests: 0, ai: 0, lookups: 0 }, lastActiveAt: u.lastActiveAt || null, activity: (u.activity || []).slice(0, 25) };
+}
+
+const findUserByEmailParam = (req, res) => {
+  const u = findUserByEmail(String(req.params.email || ""));
+  if (!u) fail(res, 404, "notFound", "No account with that email.");
+  return u;
+};
+
+site.get("/admin/overview", requireAdmin, (req, res) => {
+  const users = allUsers().map(adminUser).sort((a, b) => (b.lastActiveAt || b.createdAt || "").localeCompare(a.lastActiveAt || a.createdAt || ""));
+  const t = today();
+  const sum = (k) => allUsers().reduce((n, u) => n + (u.usage?.date === t ? u.usage[k] || 0 : 0), 0);
+  res.json({
+    status: "ok", storage: storageMode(), plans: PLANS,
+    stats: { accounts: users.length, activeToday: allUsers().filter((u) => u.usage?.date === t && u.usage.requests > 0).length, requestsToday: sum("requests"), webSearchesToday: sum("lookups"), aiSearchesToday: sum("ai"), savedPeople: allPeople().filter((p) => p.source === "public_web").length },
+    users, leads: [...allLeads()].reverse(),
+  });
+});
+
+site.post("/admin/users", requireAdmin, (req, res) => {
+  const { name, email, company, plan, notes } = req.body || {};
+  if (!name || !email) return fail(res, 400, "parameterMissing", "Name and email are required.");
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return fail(res, 400, "parameterInvalid", "Please enter a valid email address.");
+  if (findUserByEmail(email)) return fail(res, 409, "accountExists", "An account with this email already exists.");
+  if (plan && !PLANS[plan]) return fail(res, 400, "parameterInvalid", "Unknown plan.");
+  const password = crypto.randomBytes(6).toString("base64url");
+  const user = addUser({
+    name: String(name).slice(0, 100), email: email.toLowerCase(), company: String(company || "").slice(0, 100), notes: String(notes || "").slice(0, 500),
+    ...hashPassword(password), apiKey: newApiKey(), plan: plan || "business", createdAt: new Date().toISOString(), createdBy: req.user.email,
+    usage: { date: today(), requests: 0, ai: 0, lookups: 0 },
+  });
+  res.status(201).json({ status: "ok", user: adminUser(user), password });
+});
+
+site.patch("/admin/users/:email", requireAdmin, (req, res) => {
+  const u = findUserByEmailParam(req, res); if (!u) return;
+  const { plan, disabled, notes } = req.body || {};
+  if (plan !== undefined) { if (!PLANS[plan]) return fail(res, 400, "parameterInvalid", "Unknown plan."); u.plan = plan; }
+  if (disabled !== undefined) { if (u.role === "admin") return fail(res, 400, "parameterInvalid", "You can't disable the owner account."); u.disabled = !!disabled; }
+  if (notes !== undefined) u.notes = String(notes).slice(0, 500);
+  saveUsers();
+  res.json({ status: "ok", user: adminUser(u) });
+});
+
+site.post("/admin/users/:email/rotate-key", requireAdmin, (req, res) => {
+  const u = findUserByEmailParam(req, res); if (!u) return;
+  if (u.role === "admin" && process.env.ADMIN_API_KEY) return fail(res, 400, "parameterInvalid", "The owner key is set by ADMIN_API_KEY in your host's settings. Change it there.");
+  u.apiKey = newApiKey();
+  saveUsers();
+  res.json({ status: "ok", user: adminUser(u) });
+});
+
+site.post("/admin/users/:email/reset-password", requireAdmin, (req, res) => {
+  const u = findUserByEmailParam(req, res); if (!u) return;
+  if (u.role === "admin") return fail(res, 400, "parameterInvalid", "The owner password is set by ADMIN_PASSWORD in your host's settings.");
+  const password = crypto.randomBytes(6).toString("base64url");
+  Object.assign(u, hashPassword(password));
+  saveUsers();
+  res.json({ status: "ok", password });
 });
 
 site.post("/contact-sales", ipLimit(5, 60 * 60 * 1000), (req, res) => {
@@ -252,7 +365,9 @@ app.use(express.static(pub, { extensions: ["html"] }));
 app.use((req, res) => res.status(404).sendFile(path.join(pub, "404.html")));
 
 const PORT = Number(process.env.PORT || 3000);
+for (const sig of ["SIGTERM", "SIGINT"]) process.on(sig, () => flushDb().finally(() => process.exit(0)));
 app.listen(PORT, () => {
   console.log(`PeopleWire running at http://localhost:${PORT}`);
+  if (storageMode() !== "database") console.log("  Storage: temporary files (set DATABASE_URL to keep accounts across restarts)");
   console.log(`  ${allPeople().length} people loaded · AI search ${aiEnabled() ? "ENABLED" : "disabled (set ANTHROPIC_API_KEY to enable)"}`);
 });

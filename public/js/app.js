@@ -58,7 +58,7 @@ const PW = (() => {
         <a class="logo" href="/"><span class="logo-mark">◎</span>${BRAND}</a>
         <nav class="nav" id="nav">${link("/explorer", "Explorer")}${link("/docs", "Documentation")}${link("/pricing", "Pricing")}${link("/docs#public-lookup", "Public Lookup")}</nav>
         <div class="nav-right">${acct
-          ? `<a class="btn btn-ghost btn-sm" href="/account">Account</a><button class="btn btn-ghost btn-sm" id="logout">Log out</button>`
+          ? `${acct.isAdmin ? `<a class="btn btn-ghost btn-sm" href="/admin">Admin</a>` : ""}<a class="btn btn-ghost btn-sm" href="/account">Account</a><button class="btn btn-ghost btn-sm" id="logout">Log out</button>`
           : `<a class="btn btn-ghost btn-sm" href="/login">Log in</a><a class="btn btn-primary btn-sm" href="/register">Get API key</a>`}</div>
         <button class="menu-toggle" aria-label="Menu" onclick="document.getElementById('nav').classList.toggle('open')">☰</button>
       </div>`;
