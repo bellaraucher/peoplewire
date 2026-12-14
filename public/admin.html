@@ -66,7 +66,7 @@
     return `<tr class="${u.disabled ? "off" : ""}">
       <td><b>${esc(u.name)}</b>${u.role === "admin" ? ' <span class="badge" style="background:var(--brand-soft);color:var(--brand-ink)">owner</span>' : ""}${u.disabled ? ' <span class="badge" style="background:#fff1f1;color:var(--err)">disabled</span>' : ""}<br><span class="small muted">${esc(u.email)}${u.company ? " · " + esc(u.company) : ""}</span>${u.notes ? `<br><span class="small">📝 ${esc(u.notes)}</span>` : ""}
         <br><a href="#" class="small" data-toggle="${esc(u.email)}">${isOpen ? "Hide" : "Show"} activity (${(u.activity || []).length})</a>${isOpen ? `<ul class="activity">${acts}</ul>` : ""}</td>
-      <td>${planSel}</td>
+      <td>${planSel}${u.billing ? `<br><span class="small">💳 ${esc(u.billing.status)}</span>` : ""}</td>
       <td class="small">${u.usage.requests} requests<br>${u.usage.lookups} web searches</td>
       <td class="small">${u.totals.requests} requests<br>${u.totals.lookups || 0} web searches</td>
       <td class="small">${esc(when(u.lastActiveAt))}<br><span class="muted">joined ${esc(new Date(u.createdAt).toLocaleDateString())}</span></td>

@@ -41,6 +41,11 @@ Full docs are at `/docs` once the app is running.
 - `ADMIN_API_KEY` (optional, 24+ characters): makes your own API key fixed forever.
 - `DATABASE_URL`: a Postgres connection string (a free Neon or Supabase database works). Accounts, keys, leads and saved people are kept there, so they survive restarts. Without it, they're stored in files that free hosts erase on restart.
 
+## Payments (optional)
+
+- `STRIPE_SECRET_KEY`: turns on "Subscribe" for the Business plan ($399/month via Stripe Checkout). Customers can update cards or cancel through Stripe's billing portal from their Account page.
+- `STRIPE_WEBHOOK_SECRET`: signing secret for a Stripe webhook pointed at `https://YOUR-SITE/api/stripe/webhook` with the events `checkout.session.completed`, `customer.subscription.updated` and `customer.subscription.deleted`. It keeps plans in step with renewals, failed payments and cancellations.
+
 ## Social media connectors (optional)
 
 Set any of these to add official-API social data to tip sheets and lookups. Each one is optional; the account page shows which are on.

@@ -35,14 +35,15 @@
           <div class="price">$399<small>/month</small></div>
           <p class="muted small">For agencies and in-house PR teams.</p>
           <ul>
-            <li>25,000 requests / day</li>
-            <li>1,000 live web searches & tip sheets / day</li>
-            <li>2,500 database AI searches / day</li>
+            <li>5,000 requests / day</li>
+            <li>20 live web searches & tip sheets / day</li>
+            <li>200 database AI searches / day</li>
             <li>Commercial use</li>
             <li>Saved profiles & team sharing</li>
             <li>Email support</li>
           </ul>
-          <a class="btn btn-primary" href="#contact" data-plan="business">Upgrade to Business</a>
+          <a class="btn btn-primary" href="#contact" data-plan="business" id="buy-business">Upgrade to Business</a>
+          <p class="small muted" id="buy-msg" style="margin-top:8px"></p>
         </div>
         <div class="plan">
           <h3>Enterprise</h3>
@@ -81,6 +82,22 @@
 <footer id="site-footer"></footer>
 <script src="/js/app.js"></script>
 <script>
+  // With Stripe on, Business is bought online; otherwise it goes to the contact form.
+  PW.api.status().then((st) => {
+    if (!st.billing) return;
+    const btn = document.getElementById("buy-business");
+    btn.removeAttribute("data-plan");
+    btn.textContent = "Subscribe – $399/month";
+    btn.href = PW.getAccount() ? "#" : "/register?upgrade=1";
+    if (new URLSearchParams(location.search).has("canceled")) document.getElementById("buy-msg").textContent = "Checkout canceled. You haven't been charged.";
+    btn.addEventListener("click", async (e) => {
+      if (!PW.getAccount()) return;
+      e.preventDefault();
+      btn.textContent = "Opening secure checkout…";
+      try { location.href = (await PW.api.request("/api/billing/checkout", { method: "POST", key: PW.apiKey() })).url; }
+      catch (err) { btn.textContent = "Subscribe – $399/month"; document.getElementById("buy-msg").textContent = err.message; }
+    });
+  });
   document.querySelectorAll("[data-plan]").forEach((a) => a.addEventListener("click", () => (document.getElementById("s-plan").value = a.dataset.plan)));
   document.getElementById("sales-form").addEventListener("submit", async (e) => {
     e.preventDefault();

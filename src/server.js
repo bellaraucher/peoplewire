@@ -14,12 +14,18 @@ const { aiSearch, publicLookup, tipSheet, webDiscover, classifyRequest, profileT
 const here = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
 app.disable("x-powered-by");
+app.set("trust proxy", 1);
+// Stripe webhooks must see the raw body to verify the signature, so this route
+// is registered before the JSON parser.
+app.post("/api/stripe/webhook", express.raw({ type: "*/*", limit: "1mb" }), (req, res) => stripeWebhook(req, res));
 app.use(express.json({ limit: "200kb" }));
 
 // ---- Plans & limits ---------------------------------------------------------
 export const PLANS = {
   developer: { name: "Developer", price: 0, daily: 100, aiDaily: 25, lookupDaily: 25 },
-  business: { name: "Business", price: 399, daily: 25000, aiDaily: 2500, lookupDaily: 1000 },
+  // Each live web search / tip sheet costs roughly $0.40-$1.50 in Claude usage,
+  // so keep lookupDaily low enough that a busy customer can't cost more than they pay.
+  business: { name: "Business", price: 399, daily: 5000, aiDaily: 200, lookupDaily: 20 },
   enterprise: { name: "Enterprise", price: null, daily: 1_000_000, aiDaily: 50000, lookupDaily: 5000 },
 };
 
@@ -36,7 +42,7 @@ const newApiKey = () => "pw_" + crypto.randomBytes(20).toString("hex");
 function publicUser(u) {
   const plan = PLANS[u.plan] || PLANS.developer;
   const usage = u.usage?.date === today() ? u.usage : { date: today(), requests: 0, ai: 0, lookups: 0 };
-  return { name: u.name, email: u.email, company: u.company, plan: u.plan, planName: plan.name, apiKey: u.apiKey, createdAt: u.createdAt, usage, limits: plan, isAdmin: u.role === "admin" };
+  return { name: u.name, email: u.email, company: u.company, plan: u.plan, planName: plan.name, apiKey: u.apiKey, createdAt: u.createdAt, usage, limits: plan, isAdmin: u.role === "admin", billing: u.stripe ? { status: u.stripe.status, canManage: Boolean(u.stripe.customerId) } : null };
 }
 
 // ---- Owner (admin) account ----------------------------------------------------
@@ -245,7 +251,7 @@ site.get("/demo/people/:id", demoLimit, handlers.person);
 site.get("/demo/facets", handlers.facets);
 site.post("/demo/ai-search", ipLimit(10, 60 * 60 * 1000), (req, res) => handlers.aiSearch({ query: req.query, body: { ...req.body, limit: Math.min(8, Number(req.body?.limit) || 8) } }, res));
 
-site.get("/status", (req, res) => res.json({ status: "ok", ai: aiEnabled(), connectors: connectors(), people: allPeople().length, types: PERSON_TYPES, plans: PLANS }));
+site.get("/status", (req, res) => res.json({ status: "ok", ai: aiEnabled(), billing: billingEnabled(), connectors: connectors(), people: allPeople().length, types: PERSON_TYPES, plans: PLANS }));
 
 site.post("/auth/register", (req, res) => {
   const { name, email, password, company } = req.body || {};
@@ -289,7 +295,7 @@ function requireAdmin(req, res, next) {
 }
 
 function adminUser(u) {
-  return { ...publicUser(u), disabled: !!u.disabled, role: u.role || "customer", notes: u.notes || "", totals: u.totals || { requests: 0, ai: 0, lookups: 0 }, lastActiveAt: u.lastActiveAt || null, activity: (u.activity || []).slice(0, 25) };
+  return { ...publicUser(u), stripeCustomerId: u.stripe?.customerId || null, disabled: !!u.disabled, role: u.role || "customer", notes: u.notes || "", totals: u.totals || { requests: 0, ai: 0, lookups: 0 }, lastActiveAt: u.lastActiveAt || null, activity: (u.activity || []).slice(0, 25) };
 }
 
 const findUserByEmailParam = (req, res) => {
@@ -350,6 +356,125 @@ site.post("/admin/users/:email/reset-password", requireAdmin, (req, res) => {
   saveUsers();
   res.json({ status: "ok", password });
 });
+
+// ---- Billing (Stripe) ----------------------------------------------------------
+// STRIPE_SECRET_KEY turns on self-serve checkout for the Business plan.
+// STRIPE_WEBHOOK_SECRET lets Stripe tell us about renewals, failed payments and
+// cancellations (endpoint: /api/stripe/webhook).
+let stripeClient = null;
+const billingEnabled = () => Boolean(process.env.STRIPE_SECRET_KEY);
+async function stripe() {
+  if (!billingEnabled()) return null;
+  if (!stripeClient) {
+    const { default: Stripe } = await import("stripe");
+    const opts = {};
+    if (process.env.STRIPE_API_HOST) Object.assign(opts, { host: process.env.STRIPE_API_HOST, port: Number(process.env.STRIPE_API_PORT || 443), protocol: process.env.STRIPE_API_PROTOCOL || "https" });
+    stripeClient = new Stripe(process.env.STRIPE_SECRET_KEY, opts);
+  }
+  return stripeClient;
+}
+
+// Website-only auth: identifies the logged-in user without counting API usage.
+function requireUser(req, res, next) {
+  const key = req.get("X-Api-Key") || (req.get("Authorization") || "").replace(/^Bearer\s+/i, "");
+  const user = key && findUserByKey(key);
+  if (!user) return fail(res, 401, "apiKeyInvalid", "Please log in again.");
+  if (user.disabled) return fail(res, 401, "apiKeyDisabled", "Your account has been disabled.");
+  req.user = user;
+  next();
+}
+
+const siteUrl = (req) => (process.env.PUBLIC_URL || process.env.RENDER_EXTERNAL_URL || `${req.protocol}://${req.get("host")}`).replace(/\/$/, "");
+const ACTIVE = new Set(["active", "trialing", "past_due"]);
+
+function applySubscription(user, { customerId, subscriptionId, status }) {
+  user.stripe = { ...(user.stripe || {}), customerId: customerId || user.stripe?.customerId, subscriptionId: subscriptionId || user.stripe?.subscriptionId, status, updatedAt: new Date().toISOString() };
+  if (ACTIVE.has(status)) { if (user.plan === "developer") user.plan = "business"; }
+  else if (user.plan === "business") user.plan = "developer";
+  saveUsers();
+}
+
+const findUserByStripe = (customerId, subscriptionId) =>
+  allUsers().find((u) => u.stripe && ((subscriptionId && u.stripe.subscriptionId === subscriptionId) || (customerId && u.stripe.customerId === customerId)));
+
+site.post("/billing/checkout", requireUser, async (req, res) => {
+  const s = await stripe();
+  if (!s) return fail(res, 503, "billingDisabled", "Online payments aren't set up yet. Use the contact form instead.");
+  const u = req.user;
+  if (u.role === "admin") return fail(res, 400, "parameterInvalid", "The owner account doesn't need a subscription.");
+  if (u.plan !== "developer" && ACTIVE.has(u.stripe?.status)) return fail(res, 409, "alreadySubscribed", "You already have an active subscription. Use Manage billing to change it.");
+  const plan = PLANS.business;
+  try {
+    const session = await s.checkout.sessions.create({
+      mode: "subscription",
+      line_items: [{ quantity: 1, price_data: { currency: "usd", unit_amount: plan.price * 100, recurring: { interval: "month" }, product_data: { name: `PeopleWire ${plan.name}` } } }],
+      ...(u.stripe?.customerId ? { customer: u.stripe.customerId } : { customer_email: u.email }),
+      client_reference_id: u.email,
+      metadata: { email: u.email, plan: "business" },
+      subscription_data: { metadata: { email: u.email, plan: "business" } },
+      allow_promotion_codes: true,
+      success_url: `${siteUrl(req)}/account?upgraded=1&session_id={CHECKOUT_SESSION_ID}`,
+      cancel_url: `${siteUrl(req)}/pricing?canceled=1`,
+    });
+    res.json({ status: "ok", url: session.url });
+  } catch (err) {
+    console.error("Stripe checkout failed:", err.message);
+    fail(res, 502, "billingError", "Couldn't start checkout. Please try again in a minute.");
+  }
+});
+
+// Called when the customer comes back from Stripe, so the upgrade shows right
+// away even if the webhook hasn't arrived yet.
+site.post("/billing/confirm", requireUser, async (req, res) => {
+  const s = await stripe();
+  const id = String(req.body?.sessionId || "");
+  if (!s || !id) return fail(res, 400, "parameterMissing", "Missing checkout session.");
+  try {
+    const session = await s.checkout.sessions.retrieve(id, { expand: ["subscription"] });
+    if (session.client_reference_id !== req.user.email) return fail(res, 403, "forbidden", "This checkout belongs to a different account.");
+    if (session.status === "complete" && session.subscription) {
+      const sub = session.subscription;
+      applySubscription(req.user, { customerId: session.customer, subscriptionId: sub.id || sub, status: sub.status || "active" });
+    }
+    res.json({ status: "ok", account: publicUser(req.user) });
+  } catch (err) {
+    console.error("Stripe confirm failed:", err.message);
+    fail(res, 502, "billingError", "Couldn't confirm the payment yet. Refresh in a minute.");
+  }
+});
+
+site.post("/billing/portal", requireUser, async (req, res) => {
+  const s = await stripe();
+  if (!s || !req.user.stripe?.customerId) return fail(res, 400, "parameterInvalid", "No billing account found.");
+  try {
+    const portal = await s.billingPortal.sessions.create({ customer: req.user.stripe.customerId, return_url: `${siteUrl(req)}/account` });
+    res.json({ status: "ok", url: portal.url });
+  } catch (err) {
+    console.error("Stripe portal failed:", err.message);
+    fail(res, 502, "billingError", "Couldn't open billing. In Stripe, open Settings → Billing → Customer portal and click Save once, then try again.");
+  }
+});
+
+async function stripeWebhook(req, res) {
+  const s = await stripe();
+  const secret = process.env.STRIPE_WEBHOOK_SECRET;
+  if (!s || !secret) return res.status(503).send("Billing webhooks are not configured.");
+  let event;
+  try {
+    event = s.webhooks.constructEvent(req.body, req.get("stripe-signature") || "", secret);
+  } catch (err) {
+    return res.status(400).send(`Webhook signature check failed: ${err.message}`);
+  }
+  const o = event.data.object;
+  if (event.type === "checkout.session.completed" && o.mode === "subscription") {
+    const user = findUserByEmail(String(o.client_reference_id || o.metadata?.email || ""));
+    if (user) applySubscription(user, { customerId: o.customer, subscriptionId: o.subscription, status: "active" });
+  } else if (event.type.startsWith("customer.subscription.")) {
+    const user = findUserByStripe(o.customer, o.id) || findUserByEmail(String(o.metadata?.email || ""));
+    if (user) applySubscription(user, { customerId: o.customer, subscriptionId: o.id, status: event.type === "customer.subscription.deleted" ? "canceled" : o.status });
+  }
+  res.json({ received: true });
+}
 
 site.post("/contact-sales", ipLimit(5, 60 * 60 * 1000), (req, res) => {
   const { name, email, company, message, plan } = req.body || {};

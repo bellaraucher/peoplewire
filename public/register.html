@@ -18,19 +18,20 @@
     <div class="field"><label for="company">Company <span class="muted">(optional)</span></label><input id="company" autocomplete="organization" /></div>
     <div class="field"><label for="password">Password</label><input id="password" type="password" minlength="8" required autocomplete="new-password" /></div>
     <button class="btn btn-primary btn-lg" style="width:100%" type="submit">Create account & get key</button>
-    <p class="small muted center" style="margin-top:16px">Already have an account? <a href="/login">Log in</a></p>
+    <p class="small muted center" style="margin-top:16px">Already have an account? <a href="/login" id="login-link">Log in</a></p>
   </form>
 </main>
 <footer id="site-footer"></footer>
 <script src="/js/app.js"></script>
 <script>
+  if (location.search) document.getElementById("login-link").href = "/login" + location.search;
   document.getElementById("form").addEventListener("submit", async (e) => {
     e.preventDefault();
     const v = (id) => document.getElementById(id).value;
     try {
       const { account } = await PW.api.request("/api/auth/register", { method: "POST", body: { name: v("name"), email: v("email"), company: v("company"), password: v("password") } });
       PW.setAccount(account);
-      location.href = "/account?welcome=1";
+      location.href = new URLSearchParams(location.search).has("upgrade") ? "/account?welcome=1&upgrade=1" : "/account?welcome=1";
     } catch (err) {
       document.getElementById("msg").innerHTML = `<div class="alert alert-error">${PW.esc(err.message)}</div>`;
     }
