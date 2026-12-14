@@ -71,6 +71,10 @@ export async function initStore() {
 }
 
 async function connectDb(url) {
+  // Hosted Postgres links (Neon, Supabase) say sslmode=require. The pg driver
+  // already treats that as full certificate checking and prints a warning about
+  // it, so spell it out to keep the logs clean.
+  url = url.replace(/([?&])sslmode=(require|prefer|verify-ca)\b/, "$1sslmode=verify-full");
   const { default: pg } = await import("pg");
   const local = /localhost|127\.0\.0\.1/.test(url) || /sslmode=disable/.test(url);
   pool = new pg.Pool({ connectionString: url, max: 3, ssl: local ? false : { rejectUnauthorized: false } });
