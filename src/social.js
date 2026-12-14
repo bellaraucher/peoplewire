@@ -10,7 +10,7 @@
 const env = (k) => (process.env[k] || "").trim();
 const TIMEOUT = 12000;
 const UA = "PeopleWire/1.0 (people intelligence for PR)";
-const GRAPH = () => `https://graph.facebook.com/${env("META_GRAPH_VERSION") || "v21.0"}`;
+const GRAPH = () => `https://graph.facebook.com/${env("META_GRAPH_VERSION") || "v27.0"}`;
 
 export function connectors() {
   return {
