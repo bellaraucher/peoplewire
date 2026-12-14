@@ -203,6 +203,13 @@ td code { white-space: nowrap; }
 .site-footer nav { display: flex; gap: 18px; flex-wrap: wrap; }
 .site-footer a { color: var(--ink-2); }
 
+/* Social */
+.social-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+.social-card { border: 1px solid var(--line); border-radius: 10px; padding: 12px; }
+.social-nums { display: flex; gap: 12px; flex-wrap: wrap; font-size: .85rem; color: var(--muted); margin-top: 4px; }
+.social-nums b { color: var(--ink); }
+.conn { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: .9rem; }
+
 /* Tip sheet */
 .tipsheet { padding: 22px; }
 .tipsheet ol { padding-left: 20px; }

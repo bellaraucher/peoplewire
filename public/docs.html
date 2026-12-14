@@ -19,6 +19,7 @@
     <a href="#ask">/v1/ask</a>
     <a href="#discover">/v1/people/discover</a>
     <a href="#tipsheet">/v1/tipsheet</a>
+    <a href="#social">Social media data</a>
     <a href="#people">/v1/people</a>
     <a href="#person">/v1/people/{id}</a>
     <a href="#top-people">/v1/top-people</a>
@@ -103,6 +104,17 @@
   }
 }</pre>
     <p class="small muted">For public figures, tip sheets cover everything publicly reported, including personal life as covered by the press. For people who aren't public figures, they cover professional activity only. Home addresses, personal phone numbers and emails, and undisclosed health details are never included. Unconfirmed reports are labelled as unconfirmed. If several people share the name, the response lists them in <code>candidates</code>.</p>
+
+    <h2 id="social">Social media data</h2>
+    <p>Tip sheets and Public Lookup add social data from each platform's <b>official API</b> when that platform is connected (see <code>connectors</code> in <code>GET /api/status</code>). PeopleWire does not scrape.</p>
+    <ul>
+      <li><b>YouTube</b>: channel stats, recent videos and videos mentioning the person.</li>
+      <li><b>Bluesky</b>: profile stats and recent posts; post search when an account is connected.</li>
+      <li><b>Instagram</b>: stats and recent posts of business and creator accounts (Meta Business Discovery). Personal accounts aren't available.</li>
+      <li><b>X</b>: profile stats, recent posts and mentions from the last 7 days (paid X API).</li>
+      <li><b>Reddit</b>: posts mentioning the person.</li>
+    </ul>
+    <p>A tip sheet adds <code>socialAccounts</code> (the person's own accounts) and <code>social</code> (<code>total</code>, <code>byPlatform</code> and <code>mentions</code> with ids <code>s1</code>, <code>s2</code>, ...). Social data is added for public figures only. TikTok and LinkedIn data is only available through licensed providers.</p>
 
     <h2 id="people">Search people</h2>
     <div class="endpoint"><span class="method">GET</span> /v1/people</div>

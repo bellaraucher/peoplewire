@@ -7,6 +7,7 @@ try { process.loadEnvFile(); } catch { /* no .env file - fine */ }
 
 const { allPeople, getPerson, savePublicPerson, findUserByEmail, findUserByKey, addUser, saveUsers, addLead } = await import("./store.js");
 const { searchPeople, facets, PERSON_TYPES } = await import("./search.js");
+const { connectors } = await import("./social.js");
 const { aiSearch, publicLookup, tipSheet, webDiscover, classifyRequest, profileToPerson, aiEnabled, AIError } = await import("./ai.js");
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -152,7 +153,7 @@ const handlers = {
       if (!query) return fail(res, 400, "parameterMissing", "The 'query' parameter is required.");
       const route = await classifyRequest(query);
       if (route.intent === "briefing") {
-        const sheet = await tipSheet(query, { subject: route.subject, hours: route.hours, context: route.context });
+        const sheet = await tipSheet(query, { subject: route.subject, hours: route.hours, context: route.context, publicFigure: route.publicFigure });
         return res.json({ status: "ok", mode: "tipsheet", interpretation: route.interpretation, tipsheet: sheet });
       }
       const r = await webDiscover(query, { limit: req.body?.limit ?? req.query.limit });
@@ -205,7 +206,7 @@ site.get("/demo/people/:id", demoLimit, handlers.person);
 site.get("/demo/facets", handlers.facets);
 site.post("/demo/ai-search", ipLimit(10, 60 * 60 * 1000), (req, res) => handlers.aiSearch({ query: req.query, body: { ...req.body, limit: Math.min(8, Number(req.body?.limit) || 8) } }, res));
 
-site.get("/status", (req, res) => res.json({ status: "ok", ai: aiEnabled(), people: allPeople().length, types: PERSON_TYPES, plans: PLANS }));
+site.get("/status", (req, res) => res.json({ status: "ok", ai: aiEnabled(), connectors: connectors(), people: allPeople().length, types: PERSON_TYPES, plans: PLANS }));
 
 site.post("/auth/register", (req, res) => {
   const { name, email, password, company } = req.body || {};

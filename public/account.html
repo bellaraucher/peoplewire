@@ -28,6 +28,8 @@
       <p class="small muted">Usage today (resets at midnight UTC)</p>
       <div id="usage"></div>
       <a class="btn btn-ghost btn-sm" href="/pricing" style="margin-top:14px">Upgrade plan</a>
+      <h3 style="margin-top:28px">Connected data sources</h3>
+      <div id="conns" class="small muted">Loading…</div>
     </div>
   </div>
 </main>
@@ -65,6 +67,11 @@
   if (new URLSearchParams(location.search).has("welcome")) $("welcome").innerHTML = `<div class="alert alert-ok">🎉 Your account is ready. Here's your API key.</div>`;
   render(PW.getAccount());
   refresh();
+  PW.api.status().then((s) => {
+    const c = s.connectors || {};
+    const rows = [["Claude AI", s.ai], ["News: Google News + GDELT", true], ["YouTube", c.youtube], ["Bluesky profiles", c.bluesky], ["Bluesky post search", c.blueskySearch], ["Instagram (business & creator)", c.instagram], ["X (Twitter)", c.x], ["Reddit", c.reddit]];
+    $("conns").innerHTML = rows.map(([n, on]) => `<div class="conn"><span>${n}</span><span>${on ? "✅ On" : "⚪ Not connected"}</span></div>`).join("");
+  });
 </script>
 </body>
 </html>

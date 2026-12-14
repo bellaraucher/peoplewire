@@ -127,11 +127,39 @@ const PW = (() => {
       <div class="profile-section"><h4>Channels</h4>${socialLinks(p.socials) || '<span class="muted small">None listed</span>'}
         ${p.contact?.email ? `<div class="small" style="margin-top:8px">Email: <code>${esc(p.contact.email)}</code> · Prefers: ${esc(p.contact.preferredChannel || "—")}</div>` : ""}
         ${p.pressContact || p.contact?.pressContact ? `<div class="small" style="margin-top:8px">Press contact: ${esc(p.pressContact || p.contact.pressContact)}</div>` : ""}</div>
+      ${socialAccountsHtml(p.socialAccounts)}
       ${(p.career || []).length ? `<div class="profile-section"><h4>Career</h4><ul>${p.career.map((c) => `<li><b>${esc(c.title)}</b>${c.organization ? `, ${esc(c.organization)}` : ""} <span class="muted small">${esc(c.period || "")}</span></li>`).join("")}</ul></div>` : ""}
       ${pitch ? `<div class="profile-section"><h4>${publicProfile || p.source === "public_web" ? "Pitch angles" : "Pitch preferences"}</h4><ul>${pitch}</ul></div>` : ""}
       ${activity ? `<div class="profile-section"><h4>Recent activity</h4><ul>${activity}</ul></div>` : ""}
       ${sources ? `<div class="profile-section"><h4>Sources</h4><ul class="small">${sources}</ul></div>` : ""}
       <div class="small muted" style="margin-top:18px">ID: <code>${esc(p.id || "not saved")}</code>${p.updatedAt ? ` · Updated ${esc(p.updatedAt)}` : ""}</div>`;
+  }
+
+  // ---- Social ----
+  const ICON = { YouTube: "▶️", X: "𝕏", Instagram: "📸", Bluesky: "🦋", Reddit: "👽" };
+  const eng = (e = {}) => [e.views != null && `${fmt(e.views)} views`, e.likes != null && `${fmt(e.likes)} likes`, e.reposts != null && `${fmt(e.reposts)} reposts`, e.comments != null && `${fmt(e.comments)} comments`].filter(Boolean).join(" · ");
+  function socialAccountsHtml(accounts) {
+    if (!accounts?.length) return "";
+    return `<div class="profile-section"><h4>Live social stats</h4><div class="social-grid">${accounts.map((a) => {
+      const u = safeUrl(a.url);
+      return `<div class="social-card">
+        <div><b>${ICON[a.platform] || ""} ${esc(a.platform)}</b> ${u ? `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer" class="small">${esc(a.handle || "")}</a>` : esc(a.handle || "")}</div>
+        <div class="social-nums"><span><b>${fmt(a.followers)}</b> followers</span>${a.posts != null ? `<span><b>${fmt(a.posts)}</b> posts</span>` : ""}${a.totalViews != null ? `<span><b>${fmt(a.totalViews)}</b> views</span>` : ""}</div>
+        ${(a.recent || []).slice(0, 3).map((r) => { const ru = safeUrl(r.url); return `<div class="small" style="margin-top:6px">${ru ? `<a href="${esc(ru)}" target="_blank" rel="noopener noreferrer">${esc(r.text || "(post)")}</a>` : esc(r.text)}<br><span class="muted">${r.date ? esc(new Date(r.date).toLocaleDateString()) : ""} ${esc(eng(r))}</span></div>`; }).join("")}
+      </div>`;
+    }).join("")}</div></div>`;
+  }
+  function socialMentionsHtml(social) {
+    if (!social) return "";
+    const counts = Object.entries(social.byPlatform || {}).map(([k, n]) => `${ICON[k] || ""} ${esc(k)}: <b>${n == null ? "unavailable" : n}</b>`).join(" &nbsp; ");
+    if (!social.total) return `<div class="profile-section"><h4>Social mentions</h4><p class="small muted">${counts || "No social platforms connected yet."}</p></div>`;
+    const groups = {};
+    for (const m of social.mentions) (groups[m.platform] ||= []).push(m);
+    return `<div class="profile-section"><h4>Social mentions: ${social.total} posts</h4><p class="small muted">${counts}</p>
+      ${Object.entries(groups).map(([pl, items]) => `<details class="story"><summary><b>${ICON[pl] || ""} ${esc(pl)}</b> <span class="tag">${items.length}</span></summary><ol class="small">${items.map((m) => {
+        const u = safeUrl(m.url);
+        return `<li>${u ? `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(m.text || "(post)")}</a>` : esc(m.text)} <span class="muted">· ${esc(m.author || "")}${m.date ? " · " + esc(new Date(m.date).toLocaleString()) : ""}${eng(m.engagement) ? " · " + esc(eng(m.engagement)) : ""}</span></li>`;
+      }).join("")}</ol></details>`).join("")}</div>`;
   }
 
   // People who share a name: each gets a "this one" button (data-name / data-context).
@@ -168,6 +196,8 @@ const PW = (() => {
       ${t.pitchAngles.length ? `<div class="profile-section"><h4>PR angles & opportunities</h4><ul>${list(t.pitchAngles)}</ul></div>` : ""}
       ${t.risks.length ? `<div class="profile-section"><h4>Watch-outs</h4><ul>${list(t.risks)}</ul></div>` : ""}
       ${t.upcoming.length ? `<div class="profile-section"><h4>Upcoming</h4><ul>${t.upcoming.map((u) => `<li><b>${esc(u.date)}</b>: ${esc(u.event)}</li>`).join("")}</ul></div>` : ""}
+      ${socialAccountsHtml(t.socialAccounts)}
+      ${socialMentionsHtml(t.social)}
       ${coverageHtml(t, link)}
       ${t.sources?.length ? `<div class="profile-section"><h4>Key sources (${t.sources.length})</h4><ol class="small">${t.sources.map((x) => `<li>${link(x.url, x.title || x.url)}</li>`).join("")}</ol></div>` : ""}
     </div>`;
@@ -192,6 +222,7 @@ const PW = (() => {
     const q = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
     const rows = [["#", "Published (UTC)", "Outlet", "Headline", "Storyline", "Language", "Country", "Found via", "URL"]];
     for (const a of t.coverage?.articles || []) rows.push([a.id, a.publishedAt || "", a.outlet, a.title, a.storyline || "", a.language || "", a.country || "", a.via || "", a.url]);
+    for (const m of t.social?.mentions || []) rows.push([m.id, m.date || "", `${m.platform} ${m.author || ""}`.trim(), m.text, "Social mention", "", "", m.platform, m.url]);
     return "\ufeff" + rows.map((r) => r.map(q).join(",")).join("\r\n");
   }
 
@@ -210,6 +241,11 @@ const PW = (() => {
     sec("Watch-outs", t.risks.map((x) => `- ${x}`));
     sec("Upcoming", t.upcoming.map((u) => `- ${u.date}: ${u.event}`));
     sec("Key sources", (t.sources || []).map((x, i) => `${i + 1}. ${x.title} ${x.url}`));
+    if (t.social?.total) {
+      L.push(`SOCIAL MENTIONS: ${t.social.total} posts`, "");
+      for (const m of t.social.mentions) L.push(`- [${m.platform}] ${m.author || ""}: ${m.text} (${String(m.date || "").slice(0, 16).replace("T", " ")}) ${m.url}`);
+      L.push("");
+    }
     if (t.coverage?.total) {
       const byId = new Map(t.coverage.articles.map((a) => [a.id, a]));
       L.push(`FULL COVERAGE: ${t.coverage.total} articles from ${t.coverage.outletCount} outlets (last ${t.coverage.hours} hours)`, "");

@@ -35,6 +35,18 @@ Without `ANTHROPIC_API_KEY`, everything still works except Public Lookup, and AI
 
 Full docs are at `/docs` once the app is running.
 
+## Social media connectors (optional)
+
+Set any of these to add official-API social data to tip sheets and lookups. Each one is optional; the account page shows which are on.
+
+| Platform | Environment variables |
+|---|---|
+| YouTube | `YOUTUBE_API_KEY` |
+| Bluesky | none for profiles; `BLUESKY_HANDLE` + `BLUESKY_APP_PASSWORD` for post search |
+| Instagram (business/creator accounts) | `META_ACCESS_TOKEN` + `IG_BUSINESS_ACCOUNT_ID` (optional `META_GRAPH_VERSION`) |
+| X | `X_BEARER_TOKEN` (paid API) |
+| Reddit | `REDDIT_CLIENT_ID` + `REDDIT_CLIENT_SECRET` |
+
 ## Data
 
 `data/people.json` holds **320 fictional sample profiles** made by `npm run seed`. Replace it with your own or licensed data in the same shape (see "The Person object" in the docs). Users, leads and saved public profiles are stored as JSON files in `data/`. Move them to a real database (Postgres, for example) before production.

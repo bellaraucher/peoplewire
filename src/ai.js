@@ -5,6 +5,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { allPeople, getPerson } from "./store.js";
 import { keywordScore, searchPeople, PERSON_TYPES } from "./search.js";
 import { fetchCoverage } from "./news.js";
+import { socialProfiles, socialMentions } from "./social.js";
 
 const MODEL = process.env.CLAUDE_MODEL || "claude-opus-5-5";
 const BETAS = ["server-side-fallback-2026-07-01"]; // re-route automatically if a request is declined
@@ -182,7 +183,7 @@ When you are done researching, reply with ONLY a JSON object inside <profile></p
   "topics": string[] (2-6 lowercase topics they cover, work on or speak about),
   "career": [{ "title": string, "organization": string, "period": string }] (professional history as publicly listed, most recent first; may be empty),
   "bio": string (2-3 sentences, neutral, professional),
-  "socials": { "x": string|null, "linkedin": string|null, "instagram": string|null, "tiktok": string|null, "youtube": string|null, "website": string|null },
+  "socials": { "x": string|null, "linkedin": string|null, "instagram": string|null, "tiktok": string|null, "youtube": string|null, "bluesky": string|null, "website": string|null } (exact handles or profile URLs you verified),
   "pressContact": string|null (only a publicly listed professional contact route),
   "recentActivity": [{ "headline": string, "outlet": string, "date": "YYYY-MM-DD" or "", "url": string }] (up to 5, most recent first),
   "pitchAngles": string[] (2-4 concrete ideas for how a PR/marketing team could approach them, based on what they cover),
@@ -251,6 +252,7 @@ const TIPSHEET_INSTRUCTIONS = `You are a senior media-monitoring analyst at a PR
 How to research:
 - You may be given a COVERAGE LIST: every article that news aggregators (Google News, GDELT) indexed about the subject in the timeframe, numbered [1], [2], ... This is your primary evidence. Read all of it. The tip sheet must reflect the whole list, not just the biggest stories.
 - Group EVERY article in the coverage list into storylines (articles about the same event or angle). Each article id goes in exactly one storyline. Put stray or passing mentions in a final storyline called "Other mentions". Order storylines by importance (volume and prominence).
+- You may also be given SOCIAL MENTIONS: posts and videos from X, Reddit, YouTube and Bluesky that mention the subject in the timeframe, numbered [s1], [s2], ... Use them for "socialHighlights" (link the post), and let them inform sentiment and storylines. Ignore posts about someone else with the same name.
 - Then use web search to verify and enrich the main storylines, and to find what the list cannot show: the subject's own social posts, brand announcements, and anything very recent.
 - Some articles in the list may be about a different person who shares the name. Put those in a storyline titled exactly "Not about this person (same name)" and leave them out of the analysis.
 - For people with little or no press coverage, look for professional activity instead: LinkedIn posts and job changes (as visible in search results), company news and press releases, conference talks, podcast appearances, articles they wrote, and quotes in the press. If nothing happened in the timeframe, say so in "coverageNote" and give a short professional snapshot (current role, recent professional activity) so the tip sheet is still useful.
@@ -282,6 +284,7 @@ When done, reply with ONLY a JSON object inside <tipsheet></tipsheet> tags with 
   "pitchAngles": string[] (3-5 concrete, timely angles or opportunities for PR/marketing teams),
   "risks": string[] (reputational watch-outs or sensitivities to be aware of; may be empty),
   "upcoming": [{ "date": string, "event": string }],
+  "subjectSocials": { "x": string|null, "instagram": string|null, "youtube": string|null, "bluesky": string|null } (the subject's own verified accounts, if they are a public figure or brand; otherwise all null),
   "storylines": [{ "title": string, "summary": string (1-2 sentences), "articleIds": number[] (ids from the coverage list) }] (empty if no coverage list was given),
   "coverageNote": string,
   "sources": [{ "title": string, "url": string }] (only sources you actually relied on for facts in this tip sheet, with outlet and date in the title where known; exclude shop pages, product listings and pages you skimmed but did not use)
@@ -289,7 +292,7 @@ When done, reply with ONLY a JSON object inside <tipsheet></tipsheet> tags with 
 
 const MAX_LIST_IN_PROMPT = 800;
 
-export async function tipSheet(request, { subject, hours, context = "" } = {}) {
+export async function tipSheet(request, { subject, hours, context = "", publicFigure } = {}) {
   request = String(request ?? "").trim().slice(0, 500);
   if (!request) throw new AIError("parameterMissing", "The 'request' parameter is required.", 400);
   if (!aiEnabled()) throw new AIError("aiNotConfigured", "Tip sheets need ANTHROPIC_API_KEY to be set on the server.", 503);
@@ -300,16 +303,20 @@ export async function tipSheet(request, { subject, hours, context = "" } = {}) {
       subject = route.subject || request;
       hours = hours || route.hours;
       context = context || route.context || "";
+      publicFigure = route.publicFigure;
     }
     hours = Math.min(720, Math.max(1, Number(hours) || 24));
 
     // 1. Pull every article the aggregators have for this subject and window.
-    let coverage = null;
-    try {
-      coverage = await fetchCoverage(subject, hours, context);
-    } catch (e) {
-      console.warn("coverage fetch failed:", e.message);
-    }
+    // Social mentions only for public figures and brands (never personal posts about private people).
+    const [coverage, social] = await Promise.all([
+      fetchCoverage(subject, hours, context).catch((e) => (console.warn("coverage fetch failed:", e.message), null)),
+      publicFigure === false ? null : socialMentions(subject, hours).catch((e) => (console.warn("social fetch failed:", e.message), null)),
+    ]);
+    const socialText = social?.total
+      ? `\n\nSOCIAL MENTIONS: ${social.total} posts (${Object.entries(social.byPlatform).filter(([, n]) => n != null).map(([k, n]) => `${k}: ${n}`).join(", ")}):\n` +
+        social.mentions.slice(0, 250).map((m) => `[${m.id}] ${String(m.date || "").slice(0, 16).replace("T", " ")} | ${m.platform} | ${m.author} | ${m.text.replace(/\s+/g, " ")}${m.engagement?.likes != null ? ` | ${m.engagement.likes} likes` : ""}`).join("\n")
+      : "";
     const listed = coverage?.articles.slice(0, MAX_LIST_IN_PROMPT) || [];
     const listText = listed.length
       ? `COVERAGE LIST: ${coverage.total} articles from ${coverage.outletCount} outlets in the last ${hours} hours${coverage.total > listed.length ? ` (newest ${listed.length} shown)` : ""}:\n` +
@@ -319,7 +326,7 @@ export async function tipSheet(request, { subject, hours, context = "" } = {}) {
     // 2. Claude reads the full list, researches further, and writes the tip sheet.
     const { text, searchSources } = await runWebResearch({
       system: TIPSHEET_INSTRUCTIONS,
-      content: `Current date and time (UTC): ${now.toISOString()}\nSubject: ${subject}${context ? ` (${context})` : ""}\nTimeframe: last ${hours} hours\nRequest: ${request}\n\n${listText}`,
+      content: `Current date and time (UTC): ${now.toISOString()}\nSubject: ${subject}${context ? ` (${context})` : ""}\nTimeframe: last ${hours} hours\nRequest: ${request}\n\n${listText}${socialText}`,
       maxUses: 10,
     });
     let sheet;
@@ -352,6 +359,13 @@ export async function tipSheet(request, { subject, hours, context = "" } = {}) {
       sheet.coverage = { ...coverage, articles: [...byId.values()] };
     }
 
+    // Social: every mention found, plus live stats for the subject's own accounts.
+    if (social) sheet.social = social;
+    if (publicFigure !== false && sheet.subjectSocials) {
+      const acc = await socialProfiles(sheet.subjectSocials).catch(() => null);
+      if (acc?.accounts.length) sheet.socialAccounts = acc.accounts;
+    }
+
     // Only list sources the tip sheet actually relies on: the ones Claude cited plus any linked items.
     const cited = mergeSources(
       sheet.sources || [],
@@ -379,9 +393,10 @@ const ROUTER_SCHEMA = {
     subject: { type: "string" },
     hours: { type: "integer" },
     context: { type: "string" },
+    publicFigure: { type: "boolean" },
     interpretation: { type: "string" },
   },
-  required: ["intent", "subject", "hours", "context", "interpretation"],
+  required: ["intent", "subject", "hours", "context", "publicFigure", "interpretation"],
   additionalProperties: false,
 };
 
@@ -398,6 +413,7 @@ export async function classifyRequest(query) {
 "subject" is the named person/brand for briefings (just the name, e.g. "Kim Kardashian"), or "" for discover.
 "hours" is the requested time window in hours ("last 24 hours"/"today" = 24, "this week" = 168, "last 3 days" = 72, "this month" = 720). Use 24 if no window is given. Use 0 for discover.
 "context" is any detail given that identifies which person is meant (company, job title, city, e.g. "Acme Corp" or "marketing director, Chicago"), or "".
+"publicFigure" is true if the subject is a brand or a widely known person (celebrity, prominent executive, politician, athlete, creator, journalist with a public profile), false for other people or if unsure.
 "interpretation" restates the request in one short sentence.
 A briefing can be about anyone, not just famous people (e.g. "everything on Jane Smith from Acme Corp this week").`,
     messages: [{ role: "user", content: query }],
@@ -430,7 +446,7 @@ When done, reply with ONLY a JSON object inside <people></people> tags:
     "location": { "city": string, "country": ISO 3166-1 alpha-2 code or "" },
     "topics": string[] (2-5 lowercase beats/topics),
     "bio": string (1-2 sentences),
-    "socials": { "x": string|null, "linkedin": string|null, "instagram": string|null, "tiktok": string|null, "youtube": string|null, "website": string|null },
+    "socials": { "x": string|null, "linkedin": string|null, "instagram": string|null, "tiktok": string|null, "youtube": string|null, "bluesky": string|null, "website": string|null } (exact handles or profile URLs you verified),
     "followers": number|null (only if a source states it),
     "pressContact": string|null,
     "recentActivity": [{ "headline": string, "outlet": string, "date": "YYYY-MM-DD" or "", "url": string }] (1-3 items),
@@ -522,6 +538,10 @@ export async function publicLookup(name, context = "") {
     if (!Array.isArray(profile.candidates)) profile.candidates = [];
     if (!Array.isArray(profile.career)) profile.career = [];
     if (typeof profile.found !== "boolean") profile.found = Boolean(profile.name);
+    if (profile.found && profile.isPublicFigure !== false && profile.socials) {
+      const acc = await socialProfiles(profile.socials).catch(() => null);
+      if (acc?.accounts.length) profile.socialAccounts = acc.accounts;
+    }
     if (!PERSON_TYPES.includes(profile.type)) profile.type = "spokesperson";
     profile.slug = slugify(profile.name || name);
     profile.retrievedAt = new Date().toISOString();
