@@ -5,7 +5,7 @@ A NewsAPI-style platform focused on **people**: journalists, creators, influence
 - **Website**: landing page with a live AI demo, Explorer app, docs, pricing, sign-up/login, account dashboard with API key and usage.
 - **REST API** (`/v1/...`): API-key auth, daily rate limits per plan, NewsAPI-style JSON responses (`status`, `totalResults`, `people`).
 - **Live web search** (`/v1/ask`): one box for everything. "Fashion editors in Paris" finds **real people on the live web** (sourced), and everyone found is saved, so the database grows without limit. "Everything on Kim Kardashian in the last 24 hours" builds a **PR tip sheet** (key developments, social highlights, brand mentions, sentiment, PR angles, watch-outs, sources), which you can copy or print to PDF.
-- **Database AI search** (Claude): natural-language search over the people you've saved (plus the sample data).
+- **Database AI search** (Claude): natural-language search over the people saved in your database.
 - **Public Lookup** (Claude + live web search): research any public figure's *professional* profile (role, outlet, beats, public socials, recent coverage, pitch angles), with sources. Results can be saved into your database.
 
 ## Run it
@@ -46,6 +46,12 @@ Full docs are at `/docs` once the app is running.
 - `STRIPE_SECRET_KEY`: turns on "Subscribe" for the Business plan ($399/month via Stripe Checkout). Customers can update cards or cancel through Stripe's billing portal from their Account page.
 - `STRIPE_WEBHOOK_SECRET`: signing secret for a Stripe webhook pointed at `https://YOUR-SITE/api/stripe/webhook` with the events `checkout.session.completed`, `customer.subscription.updated` and `customer.subscription.deleted`. It keeps plans in step with renewals, failed payments and cancellations.
 
+## Email, password reset and legal pages
+
+- `BREVO_API_KEY` (free plan, one verified sender, no domain needed) **or** `RESEND_API_KEY` (needs a verified domain), plus `EMAIL_FROM` (the verified sender) and optional `EMAIL_FROM_NAME`. This turns on "Forgot password?" and emails you about new subscriptions, sales leads and removal requests (`NOTIFY_EMAIL`, defaults to `ADMIN_EMAIL`). `PUBLIC_URL` sets the site address used in reset links.
+- `COMPANY_LEGAL_NAME`, `LEGAL_STATE`, `CONTACT_EMAIL` fill in the Terms (`/terms`) and Privacy (`/privacy`) pages. They are starting drafts: have a lawyer review them.
+- People can ask to be removed at `/privacy#removal`. Requests appear on the Admin page, where **Remove** deletes the saved profile and blocks the name from future lookups.
+
 ## Social media connectors (optional)
 
 Set any of these to add official-API social data to tip sheets and lookups. Each one is optional; the account page shows which are on.
@@ -60,7 +66,7 @@ Set any of these to add official-API social data to tip sheets and lookups. Each
 
 ## Data
 
-`data/people.json` holds **320 fictional sample profiles** made by `npm run seed`. Replace it with your own or licensed data in the same shape (see "The Person object" in the docs). Users, leads and saved public profiles are stored as JSON files in `data/`. Move them to a real database (Postgres, for example) before production.
+The people database starts empty and fills with real people as you search the live web (they're saved automatically). You can also add a licensed dataset as `data/people.json` in the same shape (see "The Person object" in the docs). Accounts, leads and saved people are stored in `data/` and, with `DATABASE_URL` set, in Postgres.
 
 ## Project layout
 
@@ -70,7 +76,6 @@ src/search.js   Filtering & keyword relevance
 src/ai.js       Claude AI search + Public Lookup (web search tool)
 src/store.js    JSON-file persistence
 public/         Website (HTML/CSS/JS, no build step)
-scripts/        Sample data generator
 ```
 
 ## Before going live

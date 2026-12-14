@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Privacy Policy – PeopleWire</title>
+  <link rel="stylesheet" href="/css/styles.css" />
+</head>
+<body>
+<header id="site-header"></header>
+<main class="container legal">
+  <h1>Privacy Policy</h1>
+  <p class="muted">Effective December 14, 2026</p>
+
+  <p>This policy explains what information <span data-legal="company">PeopleWire</span> ("PeopleWire", "we", "us") handles, why, and the choices you have. It covers two groups of people: <b>customers</b> who use PeopleWire, and <b>people who appear in PeopleWire results</b>. If you only want to be removed, <a href="#removal">skip to the removal form</a>.</p>
+
+  <h2>1. Information about our customers</h2>
+  <ul>
+    <li><b>Account details:</b> name, email, company, and a securely hashed password.</li>
+    <li><b>Usage:</b> your searches and requests, the time they were made, and how much of your plan you've used. We keep recent activity to run the Service, prevent abuse and support you.</li>
+    <li><b>Payments:</b> handled by Stripe. We receive your subscription status and a customer ID, but never your full card number.</li>
+    <li><b>Your browser:</b> we store your login on your own device (browser local storage). We don't use advertising cookies or sell your data to advertisers.</li>
+  </ul>
+
+  <h2>2. Information about people in our results</h2>
+  <p>PeopleWire finds people through <b>publicly available sources</b>: news articles (through Google News and GDELT), the open web, and official social media platform APIs (such as YouTube, Instagram business and creator accounts, Bluesky, Reddit and X). AI summarizes what it finds. When a search finds someone, we may save a profile so it can be found again.</p>
+  <p>Profiles can include a person's name, job title, employer, professional background, topics they're known for, public social media accounts and audience statistics, and links to news coverage about them. For public figures, results can also include press coverage of their public and personal lives as reported by the media.</p>
+  <p><b>We don't collect or show</b> home addresses, personal phone numbers or personal email addresses, government ID numbers, financial account details, or undisclosed health information. For people who aren't public figures, results are limited to professional information.</p>
+  <p>We use this information for the legitimate interest of helping PR, marketing and media professionals understand who's who in their industry and what's being said about public figures and brands, consistent with our <a href="/terms">Terms of Service</a>, which forbid harassment, stalking and Fair Credit Reporting Act uses.</p>
+
+  <h2>3. Who we share information with</h2>
+  <p>We don't sell personal information. We share it only with service providers that help us run PeopleWire, under their own privacy and security commitments:</p>
+  <ul>
+    <li>Render (website hosting) and Neon (database), in the United States</li>
+    <li>Anthropic (AI processing of searches and results)</li>
+    <li>Stripe (payments)</li>
+    <li>our email provider (account and password-reset emails)</li>
+    <li>the news and social media services listed above, which receive the search terms we send them</li>
+  </ul>
+  <p>We may also disclose information if the law requires it, to protect people's safety, or as part of a sale or merger of our business.</p>
+
+  <h2>4. How long we keep information</h2>
+  <p>We keep customer account information while your account is open and for a reasonable time afterwards for legal, tax and security purposes. Saved profiles stay until they're outdated, removed on request, or deleted by us. Each customer's activity log keeps only their most recent requests.</p>
+
+  <h2>5. Your rights</h2>
+  <p>Depending on where you live (for example, California under the CCPA/CPRA, or the EU and UK under the GDPR), you may have the right to know what personal information we hold about you, get a copy, correct it, delete it, object to or restrict its use, and not be discriminated against for using these rights. We don't sell or "share" personal information for cross-context behavioral advertising. To use any of these rights, use the form below. We'll respond within the time the law requires (usually 30 to 45 days) and may need to confirm your identity. You can also complain to your local data protection authority.</p>
+
+  <h2 id="removal">6. Remove your information</h2>
+  <p>If you appear in PeopleWire and want your profile removed, send us this form. We'll delete your saved profile and block it from being saved again. If you aren't a public figure, we'll also block profile lookups and briefings about you. News coverage of public figures may still appear in briefings, because it comes from the publishers, not from us.</p>
+  <form class="card" id="removal-form" style="margin-top:14px">
+    <div id="r-msg"></div>
+    <div class="field"><label for="r-name">Your full name (as it appears in PeopleWire)</label><input id="r-name" required maxlength="200" /></div>
+    <div class="field"><label for="r-email">Your email (so we can confirm the request)</label><input id="r-email" type="email" required maxlength="200" /></div>
+    <div class="field"><label for="r-rel">I am</label><select id="r-rel"><option value="self">the person named</option><option value="agent">an authorized agent or representative</option></select></div>
+    <div class="field"><label for="r-details">Anything that helps us find you (job title, company, city, or a PeopleWire profile link)</label><textarea id="r-details" rows="3" maxlength="2000"></textarea></div>
+    <button class="btn btn-primary" type="submit">Send removal request</button>
+  </form>
+
+  <h2>7. Security</h2>
+  <p>We use encryption in transit (HTTPS), hashed passwords, encrypted database connections and limited access to protect information. No system is perfectly secure, so please keep your password and API key safe.</p>
+
+  <h2>8. Children</h2>
+  <p>PeopleWire is for professionals and isn't meant for anyone under 18. We don't knowingly collect information about children. If you believe we have, use the form above and we'll delete it.</p>
+
+  <h2>9. Changes</h2>
+  <p>We'll post any changes to this policy here and update the date at the top. If a change is significant, we'll tell customers by email or on the website.</p>
+
+  <h2>10. Contact</h2>
+  <p>Privacy questions? <span data-legal="contact">Use the form above or the <a href="/pricing#contact">contact form</a>.</span></p>
+</main>
+<footer id="site-footer"></footer>
+<script src="/js/app.js"></script>
+<script src="/js/legal.js"></script>
+<script>
+  document.getElementById("removal-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const v = (id) => document.getElementById(id).value;
+    const msg = document.getElementById("r-msg");
+    try {
+      const r = await PW.api.request("/api/removal-request", { method: "POST", body: { name: v("r-name"), email: v("r-email"), relationship: v("r-rel"), details: v("r-details") } });
+      msg.innerHTML = `<div class="alert alert-ok">${PW.esc(r.message)}</div>`;
+      e.target.reset();
+    } catch (err) { msg.innerHTML = `<div class="alert alert-error">${PW.esc(err.message)}</div>`; }
+  });
+</script>
+</body>
+</html>

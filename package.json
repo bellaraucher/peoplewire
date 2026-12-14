@@ -6,7 +6,6 @@
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1",
     "start": "node src/server.js",
-    "seed": "node scripts/generate-data.js",
     "dev": "node --watch src/server.js"
   },
   "keywords": [],

@@ -70,7 +70,7 @@ const PW = (() => {
       footer.innerHTML = `<div class="container">
         <div><a class="logo" href="/"><span class="logo-mark">◎</span>${BRAND}</a><p class="small" style="margin-top:10px;max-width:40ch">People intelligence for PR & marketing teams. Find the right journalists, creators and voices — and know how to reach them.</p></div>
         <nav><a href="/explorer">Explorer</a><a href="/docs">Docs</a><a href="/pricing">Pricing</a><a href="/register">Get API key</a><a href="/pricing#contact">Contact sales</a></nav>
-        <div class="small">© ${new Date().getFullYear()} ${BRAND}. Sample data is fictional.</div>
+        <div class="small">© ${new Date().getFullYear()} ${BRAND}. <a href="/terms">Terms</a> · <a href="/privacy">Privacy</a> · <a href="/privacy#removal">Remove my info</a></div>
       </div>`;
     }
   }
@@ -82,7 +82,7 @@ const PW = (() => {
     return `<div class="person" data-id="${esc(p.id)}">
       ${avatar(p.name)}
       <div>
-        <h4>${esc(p.name)} <span class="badge b-${esc(p.type)}">${esc(p.type)}</span>${p.source === "public_web" ? ` <span class="badge b-public">real · web</span>` : ` <span class="badge b-analyst" title="Fictional sample profile">sample</span>`}</h4>
+        <h4>${esc(p.name)} <span class="badge b-${esc(p.type)}">${esc(p.type)}</span>${p.source === "public_web" ? ` <span class="badge b-public">web</span>` : ""}</h4>
         <div class="meta">${esc(sub)} · ${flag(p.location?.country)} ${esc(p.location?.city || "")}</div>
         <div class="tags">${(p.topics || []).map((t) => `<span class="tag">${esc(t)}</span>`).join("")}</div>
         ${m.reason ? `<div class="reason">✦ ${esc(m.reason)}</div>` : ""}

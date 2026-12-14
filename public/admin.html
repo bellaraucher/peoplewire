@@ -39,6 +39,17 @@
     </table></div>
   </div>
 
+  <div class="card" style="margin-bottom:22px">
+    <h3>Removal requests</h3>
+    <p class="small muted">People who asked to be removed through the Privacy page. Confirm the request is genuine (for example, reply to their email), then click <b>Remove</b>. You must respond within 30 days.</p>
+    <div id="removals" class="small muted"></div>
+    <form class="admin-form" id="remove-form" style="margin-top:16px">
+      <div class="field"><label for="rm-name">Remove someone by name</label><input id="rm-name" placeholder="Full name" required /></div>
+      <div class="field"><button class="btn btn-ghost" type="submit">Remove & block</button></div>
+    </form>
+    <details style="margin-top:14px"><summary class="small">Blocked people (<span id="removed-count">0</span>)</summary><div id="removed" class="small muted"></div></details>
+  </div>
+
   <div class="card">
     <h3>Contact-sales requests</h3>
     <div id="leads" class="small muted"></div>
@@ -87,10 +98,26 @@
     const s = data.stats;
     $("stats").innerHTML = [["Accounts", s.accounts], ["Active today", s.activeToday], ["Requests today", s.requestsToday], ["Web searches today", s.webSearchesToday], ["People saved", s.savedPeople]].map(([l, v]) => `<div><b>${v}</b><span>${l}</span></div>`).join("");
     $("users").innerHTML = data.users.map(row).join("");
-    $("leads").innerHTML = data.leads.length
-      ? `<table class="admin-table"><tr><th>When</th><th>Name</th><th>Email</th><th>Company</th><th>Plan</th><th>Message</th></tr>${data.leads.map((l) => `<tr><td>${esc(when(l.at))}</td><td>${esc(l.name)}</td><td><a href="mailto:${esc(l.email)}">${esc(l.email)}</a></td><td>${esc(l.company)}</td><td>${esc(l.plan)}</td><td>${esc(l.message)}</td></tr>`).join("")}</table>`
+    const removals = data.leads.filter((l) => l.type === "removal");
+    $("removals").innerHTML = removals.length
+      ? `<table class="admin-table"><tr><th>When</th><th>Name</th><th>Email</th><th>Who</th><th>Details</th><th></th></tr>${removals.map((l) => `<tr><td>${esc(when(l.at))}</td><td>${esc(l.name)}</td><td><a href="mailto:${esc(l.email)}">${esc(l.email)}</a></td><td>${esc(l.relationship)}</td><td>${esc(l.message)}</td><td>${l.status === "done" ? "✅ Removed" : `<button class="btn btn-ghost btn-sm" data-remove="${esc(l.name)}" data-at="${esc(l.at)}">Remove</button>`}</td></tr>`).join("")}</table>`
+      : "No removal requests.";
+    $("removed-count").textContent = data.removed.length;
+    $("removed").innerHTML = data.removed.map((r) => `${esc(r.name)} · ${esc(when(r.removedAt))}`).join("<br>") || "None yet.";
+    if (!data.email) $("storage").innerHTML += `<div class="alert alert-info">📧 Email isn't set up, so "Forgot password" and notifications to you are off. Add <code>BREVO_API_KEY</code> and <code>EMAIL_FROM</code> in your host's settings.</div>`;
+    const sales = data.leads.filter((l) => l.type !== "removal");
+    $("leads").innerHTML = sales.length
+      ? `<table class="admin-table"><tr><th>When</th><th>Name</th><th>Email</th><th>Company</th><th>Plan</th><th>Message</th></tr>${sales.map((l) => `<tr><td>${esc(when(l.at))}</td><td>${esc(l.name)}</td><td><a href="mailto:${esc(l.email)}">${esc(l.email)}</a></td><td>${esc(l.company)}</td><td>${esc(l.plan)}</td><td>${esc(l.message)}</td></tr>`).join("")}</table>`
       : "No requests yet.";
   }
+
+  $("remove-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const name = $("rm-name").value.trim();
+    if (!name || !confirm(`Remove ${name} from the database and block them from being saved again?`)) return;
+    try { const r = await call("/api/admin/remove-person", { method: "POST", body: { name } }); say(`Removed ${esc(name)} (${r.removedCount} saved profile${r.removedCount === 1 ? "" : "s"} deleted) and blocked them.`); e.target.reset(); load(); }
+    catch (err) { say(esc(err.message), "error"); }
+  });
 
   $("create").addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -112,6 +139,7 @@
     const enc = (v) => encodeURIComponent(v);
     try {
       if (d.toggle) { e.preventDefault(); open.has(d.toggle) ? open.delete(d.toggle) : open.add(d.toggle); $("users").innerHTML = data.users.map(row).join(""); }
+      else if (d.remove) { e.preventDefault(); if (!confirm(`Remove ${d.remove} from the database and block them from being saved again?`)) return; const r = await call("/api/admin/remove-person", { method: "POST", body: { name: d.remove, requestAt: d.at } }); say(`Removed ${esc(d.remove)} (${r.removedCount} saved profile${r.removedCount === 1 ? "" : "s"} deleted) and blocked them.`); load(); }
       else if (d.copy) { e.preventDefault(); await navigator.clipboard.writeText(d.copy); e.target.textContent = "Copied!"; setTimeout(() => (e.target.textContent = "Copy"), 1500); }
       else if (d.disable) { e.preventDefault(); if (d.v === "1" && !confirm(`Disable ${d.disable}? Their API key stops working right away.`)) return; await call(`/api/admin/users/${enc(d.disable)}`, { method: "PATCH", body: { disabled: d.v === "1" } }); say(`${d.v === "1" ? "Disabled" : "Enabled"} ${esc(d.disable)}.`); load(); }
       else if (d.rotate) { e.preventDefault(); if (!confirm(`Give ${d.rotate} a new API key? Their old key stops working right away.`)) return; const r = await call(`/api/admin/users/${enc(d.rotate)}/rotate-key`, { method: "POST" }); say(`New key for ${esc(d.rotate)}: <code>${esc(r.user.apiKey)}</code>`); load(); }

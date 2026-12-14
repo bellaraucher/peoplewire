@@ -244,3 +244,11 @@ td code { white-space: nowrap; }
 .admin-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; align-items: end; }
 .admin-form .field { margin: 0; }
 .table-wrap { overflow-x: auto; }
+
+/* Legal pages */
+.legal { max-width: 780px; padding: 48px 0 80px; }
+.legal h1 { font-size: 2.2rem; margin-bottom: 4px; }
+.legal h2 { font-size: 1.3rem; margin: 34px 0 10px; }
+.legal p, .legal li { line-height: 1.65; }
+.legal ul { padding-left: 22px; }
+.legal .note { background: var(--bg-soft); border-radius: 10px; padding: 14px 16px; font-size: .92rem; }

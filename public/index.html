@@ -161,7 +161,7 @@ r = requests.get(
   async function run() {
     const q = input.value.trim();
     if (!q) return;
-    // Logged-in users get the live web; visitors get the sample database plus a nudge.
+    // Logged-in users get the live web; visitors search people already saved in PeopleWire.
     if (PW.apiKey()) {
       out.innerHTML = `<div class="empty"><span class="spinner"></span> Searching the live web… 30–90 seconds</div>`;
       try {
@@ -179,8 +179,8 @@ r = requests.get(
     try {
       const r = await PW.api.aiSearch(q, 8);
       found.clear(); r.people.forEach((p) => found.set(p.id, p));
-      out.innerHTML = `<div class="alert alert-info small" style="margin:10px">Demo results come from sample data. <a href="/register">Create a free account</a> to search the live web for real people and get news tip sheets.</div>` +
-        (r.people.length ? r.people.map(PW.personRow).join("") : `<div class="empty">No matches in the sample data.</div>`);
+      out.innerHTML = `<div class="alert alert-info small" style="margin:10px">The demo searches people already saved in PeopleWire. <a href="/register">Create a free account</a> to search the live web and get news tip sheets.</div>` +
+        (r.people.length ? r.people.map(PW.personRow).join("") : `<div class="empty">No saved matches yet. <a href="/register">Sign up free</a> to search the live web for anyone.</div>`);
     } catch (err) {
       out.innerHTML = `<div class="alert alert-error" style="margin:10px">${PW.esc(err.message)}</div>`;
     }

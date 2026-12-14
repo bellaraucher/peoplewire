@@ -85,12 +85,14 @@ async function connectDb(url) {
   if (saved["users.json"]) users = saved["users.json"]; else queueDbWrite("users.json", users);
   if (saved["public-people.json"]) publicPeople = saved["public-people.json"]; else queueDbWrite("public-people.json", publicPeople);
   if (saved["leads.json"]) leads = saved["leads.json"]; else queueDbWrite("leads.json", leads);
+  if (saved["removed-people.json"]) removed = saved["removed-people.json"]; else queueDbWrite("removed-people.json", removed);
   await flushDb();
   console.log(`  Permanent storage: database (${users.length} accounts loaded)`);
 }
 
 // ---- People -------------------------------------------------------------
-// people.json = core dataset; public-people.json = profiles saved from Public Lookup.
+// public-people.json = real people saved from web searches and lookups.
+// people.json (optional) = a licensed dataset in the same shape, if you add one.
 let basePeople = readJson("people.json", []);
 let publicPeople = readJson("public-people.json", []);
 
@@ -102,7 +104,25 @@ export function getPerson(id) {
   return allPeople().find((p) => p.id === id || p.slug === id) || null;
 }
 
+// People who asked to be removed. They are deleted from the database and never
+// saved again.
+let removed = readJson("removed-people.json", []);
+const norm = (s) => String(s || "").toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, " ").trim();
+export const isRemoved = (person) => removed.some((r) => (r.slug && r.slug === person.slug) || (r.name && norm(r.name) === norm(person.name)));
+export const removedPeople = () => removed;
+
+export function removePerson({ id, name }) {
+  const hit = publicPeople.filter((p) => (id && (p.id === id || p.slug === id)) || (name && norm(p.name) === norm(name)));
+  publicPeople = publicPeople.filter((p) => !hit.includes(p));
+  const entry = { name: name || hit[0]?.name || id, slug: hit[0]?.slug || null, removedAt: new Date().toISOString() };
+  if (!isRemoved(entry)) removed.push(entry);
+  writeJson("public-people.json", publicPeople);
+  writeJson("removed-people.json", removed);
+  return { removedCount: hit.length, entry };
+}
+
 export function savePublicPerson(person) {
+  if (isRemoved(person)) return null;
   const existing = publicPeople.findIndex((p) => p.slug === person.slug);
   if (existing >= 0) {
     person.id = publicPeople[existing].id;
@@ -140,4 +160,5 @@ export function addLead(lead) {
 }
 
 export const allLeads = () => leads;
+export const saveLeads = () => writeJson("leads.json", leads);
 export const allUsers = () => users;

@@ -5,7 +5,8 @@ import { fileURLToPath } from "node:url";
 
 try { process.loadEnvFile(); } catch { /* no .env file - fine */ }
 
-const { allPeople, getPerson, savePublicPerson, findUserByEmail, findUserByKey, addUser, saveUsers, addLead, allUsers, allLeads, initStore, flushDb, storageMode } = await import("./store.js");
+const { allPeople, getPerson, savePublicPerson, findUserByEmail, findUserByKey, addUser, saveUsers, addLead, saveLeads, allUsers, allLeads, initStore, flushDb, storageMode, isRemoved, removePerson, removedPeople } = await import("./store.js");
+const { emailEnabled, sendEmail, notifyOwner } = await import("./email.js");
 await initStore();
 const { searchPeople, facets, PERSON_TYPES } = await import("./search.js");
 const { connectors } = await import("./social.js");
@@ -30,6 +31,7 @@ export const PLANS = {
 };
 
 const today = () => new Date().toISOString().slice(0, 10);
+const escHtml = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
 // ---- Helpers ----------------------------------------------------------------
 const fail = (res, status, code, message) => res.status(status).json({ status: "error", code, message });
@@ -131,11 +133,17 @@ const handleAiError = (req, res, err, kind) => {
 };
 
 function saveDiscovered(people, user) {
-  return people.map((p) => {
+  return people.filter((p) => !isRemoved(p)).map((p) => {
     const { match, ...record } = p;
     const saved = savePublicPerson({ ...record, savedBy: user?.email || "web-search" });
-    return { ...saved, match };
+    return { ...(saved || record), match };
   });
+}
+
+// People who asked to be removed can't be looked up. The request isn't charged.
+function refuseRemoved(req, res, kind) {
+  if (req.user?.usage) { req.user.usage.requests--; if (kind !== "requests") req.user.usage[kind]--; saveUsers(); }
+  return fail(res, 451, "personRemoved", "This person asked PeopleWire to remove their information, so we can't look them up.");
 }
 
 // ---- Endpoint handlers (shared by /v1 and the public demo) -------------------
@@ -179,6 +187,7 @@ const handlers = {
     try {
       const name = req.body?.name ?? req.query.name;
       const context = req.body?.context ?? req.query.context;
+      if (name && isRemoved({ name })) return refuseRemoved(req, res, "lookups");
       const profile = await publicLookup(name, context);
       res.json({ status: "ok", profile });
     } catch (err) { handleAiError(req, res, err, "lookups"); }
@@ -198,6 +207,7 @@ const handlers = {
       if (!query) return fail(res, 400, "parameterMissing", "The 'query' parameter is required.");
       const route = await classifyRequest(query);
       if (route.intent === "briefing") {
+        if (route.publicFigure === false && isRemoved({ name: route.subject })) return refuseRemoved(req, res, "lookups");
         const sheet = await tipSheet(query, { subject: route.subject, hours: route.hours, context: route.context, publicFigure: route.publicFigure });
         return res.json({ status: "ok", mode: "tipsheet", interpretation: route.interpretation, tipsheet: sheet });
       }
@@ -209,6 +219,7 @@ const handlers = {
     try {
       const request = req.body?.request ?? req.query.request ?? req.query.q;
       const sheet = await tipSheet(request);
+      if (sheet.isPublicFigure === false && isRemoved({ name: sheet.subject })) return fail(res, 451, "personRemoved", "This person asked PeopleWire to remove their information, so we can't brief on them.");
       res.json({ status: "ok", tipsheet: sheet });
     } catch (err) { handleAiError(req, res, err, "lookups"); }
   },
@@ -217,6 +228,7 @@ const handlers = {
     if (!profile?.name) return fail(res, 400, "parameterMissing", "Send the 'profile' object returned by /v1/public/lookup.");
     if (profile.found === false) return fail(res, 422, "notFound", "This lookup found no one to save.");
     const person = savePublicPerson({ ...profileToPerson(profile), savedBy: req.user?.email });
+    if (!person) return fail(res, 451, "personRemoved", "This person asked PeopleWire to remove their information, so they can't be saved.");
     res.status(201).json({ status: "ok", person });
   },
 };
@@ -251,7 +263,7 @@ site.get("/demo/people/:id", demoLimit, handlers.person);
 site.get("/demo/facets", handlers.facets);
 site.post("/demo/ai-search", ipLimit(10, 60 * 60 * 1000), (req, res) => handlers.aiSearch({ query: req.query, body: { ...req.body, limit: Math.min(8, Number(req.body?.limit) || 8) } }, res));
 
-site.get("/status", (req, res) => res.json({ status: "ok", ai: aiEnabled(), billing: billingEnabled(), connectors: connectors(), people: allPeople().length, types: PERSON_TYPES, plans: PLANS }));
+site.get("/status", (req, res) => res.json({ status: "ok", ai: aiEnabled(), billing: billingEnabled(), email: emailEnabled(), legal: { company: process.env.COMPANY_LEGAL_NAME || null, state: process.env.LEGAL_STATE || null, contact: process.env.CONTACT_EMAIL || null }, connectors: connectors(), people: allPeople().length, types: PERSON_TYPES, plans: PLANS }));
 
 site.post("/auth/register", (req, res) => {
   const { name, email, password, company } = req.body || {};
@@ -276,6 +288,58 @@ site.post("/auth/login", (req, res) => {
   if (!crypto.timingSafeEqual(Buffer.from(hash, "hex"), Buffer.from(user.hash, "hex"))) return fail(res, 401, "invalidCredentials", "Incorrect email or password.");
   if (user.disabled) return fail(res, 403, "accountDisabled", "This account has been disabled. Contact PeopleWire.");
   res.json({ status: "ok", account: publicUser(user) });
+});
+
+// ---- Password reset ------------------------------------------------------------
+const sha256 = (v) => crypto.createHash("sha256").update(String(v)).digest("hex");
+
+site.post("/auth/forgot", ipLimit(5, 60 * 60 * 1000), async (req, res) => {
+  const email = String(req.body?.email || "").trim().toLowerCase();
+  if (!email) return fail(res, 400, "parameterMissing", "Enter your email address.");
+  if (!emailEnabled()) return fail(res, 503, "emailDisabled", "Password reset by email isn't available yet. Please use the contact form and we'll reset it for you.");
+  const generic = { status: "ok", message: "If an account exists for that email, we've sent a link to reset your password. It works for 1 hour." };
+  const user = findUserByEmail(email);
+  // Same answer whether or not the account exists, so this can't be used to discover customers.
+  if (!user || user.disabled || user.role === "admin") return res.json(generic);
+  const token = crypto.randomBytes(32).toString("hex");
+  user.reset = { hash: sha256(token), expires: Date.now() + 60 * 60 * 1000 };
+  saveUsers();
+  const link = `${siteUrl(req)}/reset-password?email=${encodeURIComponent(user.email)}&token=${token}`;
+  try {
+    await sendEmail({
+      to: user.email,
+      subject: "Reset your PeopleWire password",
+      text: `Hi ${user.name},\n\nSomeone (hopefully you) asked to reset your PeopleWire password. Open this link within 1 hour to choose a new one:\n\n${link}\n\nIf you didn't ask for this, ignore this email; your password won't change.`,
+      html: `<p>Hi ${escHtml(user.name)},</p><p>Someone (hopefully you) asked to reset your PeopleWire password. Click the button within 1 hour to choose a new one:</p><p><a href="${link}" style="display:inline-block;background:#4f46e5;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none;font-weight:600">Reset my password</a></p><p style="color:#666;font-size:13px">If you didn't ask for this, ignore this email; your password won't change.</p>`,
+    });
+  } catch (err) {
+    console.error("Reset email failed:", err.message);
+    return fail(res, 502, "emailFailed", "We couldn't send the email right now. Please try again in a few minutes.");
+  }
+  res.json(generic);
+});
+
+site.post("/auth/reset", ipLimit(10, 60 * 60 * 1000), (req, res) => {
+  const { email, token, password } = req.body || {};
+  const user = email && findUserByEmail(String(email));
+  const valid = user?.reset && user.reset.expires > Date.now() && token && crypto.timingSafeEqual(Buffer.from(sha256(token)), Buffer.from(user.reset.hash));
+  if (!valid) return fail(res, 400, "resetInvalid", "This reset link is invalid or has expired. Ask for a new one.");
+  if (String(password || "").length < 8) return fail(res, 400, "parameterInvalid", "Password must be at least 8 characters.");
+  Object.assign(user, hashPassword(String(password)));
+  delete user.reset;
+  saveUsers();
+  res.json({ status: "ok", account: publicUser(user) });
+});
+
+// ---- Removal requests (privacy) ---------------------------------------------------
+site.post("/removal-request", ipLimit(5, 60 * 60 * 1000), (req, res) => {
+  const { name, email, details, relationship } = req.body || {};
+  if (!name || !email) return fail(res, 400, "parameterMissing", "Your name and email are required.");
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return fail(res, 400, "parameterInvalid", "Please enter a valid email address.");
+  const lead = { type: "removal", name: String(name).slice(0, 200), email: String(email).slice(0, 200), relationship: String(relationship || "self").slice(0, 50), message: String(details || "").slice(0, 2000), at: new Date().toISOString(), status: "open" };
+  addLead(lead);
+  notifyOwner(`Removal request: ${lead.name}`, `${lead.name} (${lead.email}, ${lead.relationship}) asked to be removed.\n\n${lead.message}\n\nHandle it on your Admin page.`, lead.email);
+  res.json({ status: "ok", message: "Thanks. We've received your request and will respond within 30 days, usually much sooner." });
 });
 
 site.post("/account/rotate-key", requireKey(), (req, res) => {
@@ -311,8 +375,21 @@ site.get("/admin/overview", requireAdmin, (req, res) => {
   res.json({
     status: "ok", storage: storageMode(), plans: PLANS,
     stats: { accounts: users.length, activeToday: allUsers().filter((u) => u.usage?.date === t && u.usage.requests > 0).length, requestsToday: sum("requests"), webSearchesToday: sum("lookups"), aiSearchesToday: sum("ai"), savedPeople: allPeople().filter((p) => p.source === "public_web").length },
-    users, leads: [...allLeads()].reverse(),
+    users, leads: [...allLeads()].reverse(), removed: [...removedPeople()].reverse(), email: emailEnabled(),
   });
+});
+
+site.get("/admin/removed", requireAdmin, (req, res) => res.json({ status: "ok", removed: removedPeople() }));
+
+site.post("/admin/remove-person", requireAdmin, (req, res) => {
+  const name = String(req.body?.name || "").trim();
+  const id = String(req.body?.id || "").trim();
+  if (!name && !id) return fail(res, 400, "parameterMissing", "Enter the person's name.");
+  const r = removePerson({ id, name });
+  const at = req.body?.requestAt;
+  const lead = at && allLeads().find((l) => l.type === "removal" && l.at === at);
+  if (lead) { lead.status = "done"; lead.doneAt = new Date().toISOString(); saveLeads(); }
+  res.json({ status: "ok", ...r });
 });
 
 site.post("/admin/users", requireAdmin, (req, res) => {
@@ -388,6 +465,9 @@ const siteUrl = (req) => (process.env.PUBLIC_URL || process.env.RENDER_EXTERNAL_
 const ACTIVE = new Set(["active", "trialing", "past_due"]);
 
 function applySubscription(user, { customerId, subscriptionId, status }) {
+  const wasActive = ACTIVE.has(user.stripe?.status);
+  if (!wasActive && ACTIVE.has(status)) notifyOwner(`New subscriber: ${user.name}`, `${user.name} (${user.email}${user.company ? ", " + user.company : ""}) just subscribed to Business.`);
+  if (wasActive && status === "canceled") notifyOwner(`Subscription canceled: ${user.name}`, `${user.name} (${user.email}) canceled their Business subscription.`);
   user.stripe = { ...(user.stripe || {}), customerId: customerId || user.stripe?.customerId, subscriptionId: subscriptionId || user.stripe?.subscriptionId, status, updatedAt: new Date().toISOString() };
   if (ACTIVE.has(status)) { if (user.plan === "developer") user.plan = "business"; }
   else if (user.plan === "business") user.plan = "developer";
@@ -480,6 +560,7 @@ site.post("/contact-sales", ipLimit(5, 60 * 60 * 1000), (req, res) => {
   const { name, email, company, message, plan } = req.body || {};
   if (!name || !email) return fail(res, 400, "parameterMissing", "Name and email are required.");
   addLead({ name, email, company, message: String(message || "").slice(0, 2000), plan, at: new Date().toISOString() });
+  notifyOwner(`Sales request from ${name}`, `Name: ${name}\nEmail: ${email}\nCompany: ${company || "-"}\nPlan: ${plan || "-"}\n\n${message || ""}`, email);
   res.json({ status: "ok", message: "Thanks! Our team will be in touch within one business day." });
 });
 app.use("/api", site);
